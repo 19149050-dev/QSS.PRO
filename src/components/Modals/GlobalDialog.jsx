@@ -1,15 +1,32 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '@/store/useStore';
-import { AlertTriangle, CheckCircle, Info, X, Clock } from 'lucide-react';
+import { AlertTriangle, CheckCircle, Info, X, Clock, Paperclip, FileText, Loader2, Upload } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+
+const ATTACH_BUCKET = 'project-notes';
+
+const safeSegment = (s) => String(s || '')
+  .normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .replace(/đ/g, 'd').replace(/Đ/g, 'D')
+  .replace(/[^a-zA-Z0-9_-]+/g, '_')
+  .replace(/^_+|_+$/g, '') || 'x';
 
 export default function GlobalDialog() {
   const { globalDialog, closeGlobalDialog } = useStore();
   const [inputValue, setInputValue] = useState('');
   const [noteValue, setNoteValue] = useState('');
+  const [files, setFiles] = useState([]);
+  const [newPaths, setNewPaths] = useState([]);
+  const [uploading, setUploading] = useState(false);
   const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const attachCfg = globalDialog.attachmentConfig;
 
   useEffect(() => {
     if (globalDialog.isOpen) {
+      setFiles(Array.isArray(globalDialog.attachmentConfig?.initial) ? globalDialog.attachmentConfig.initial : []);
+      setNewPaths([]);
+      setUploading(false);
       if (globalDialog.type === 'prompt') {
         if (globalDialog.allowNote) {
           const match = String(globalDialog.defaultValue || '').match(/^(.*?)(?:\s*\((.*?)\))?$/);
@@ -28,16 +45,68 @@ export default function GlobalDialog() {
 
   if (!globalDialog.isOpen) return null;
 
+  const handlePickFiles = async (fileList) => {
+    if (!fileList || fileList.length === 0 || !attachCfg) return;
+    setUploading(true);
+    const folder = (attachCfg.folder || 'misc').split('/').map(safeSegment).join('/');
+    const added = [];
+    try {
+      for (const file of Array.from(fileList)) {
+        const isOk = file.type.startsWith('image/') || file.type === 'application/pdf';
+        if (!isOk) {
+          alert(`File "${file.name}" không hợp lệ. Chỉ nhận ảnh hoặc PDF.`);
+          continue;
+        }
+        if (file.size > 20 * 1024 * 1024) {
+          alert(`File "${file.name}" vượt quá 20MB.`);
+          continue;
+        }
+        const ext = (file.name.split('.').pop() || 'bin').toLowerCase();
+        const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const { error } = await supabase.storage.from(ATTACH_BUCKET).upload(path, file, { contentType: file.type });
+        if (error) throw error;
+        const { data } = supabase.storage.from(ATTACH_BUCKET).getPublicUrl(path);
+        added.push({ name: file.name, url: data.publicUrl, path, type: file.type });
+      }
+    } catch (err) {
+      console.error('Lỗi upload chứng từ:', err);
+      alert('Không thể tải file lên. Vui lòng thử lại.');
+    } finally {
+      if (added.length) {
+        setFiles(prev => [...prev, ...added]);
+        setNewPaths(prev => [...prev, ...added.map(f => f.path)]);
+      }
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleRemoveFile = (path) => {
+    setFiles(prev => prev.filter(f => f.path !== path));
+    if (newPaths.includes(path)) {
+      supabase.storage.from(ATTACH_BUCKET).remove([path]).catch(console.error);
+      setNewPaths(prev => prev.filter(p => p !== path));
+    }
+  };
+
   const handleConfirm = () => {
+    if (uploading) return;
+    if (attachCfg) {
+      // Xóa khỏi storage các file cũ đã bị gỡ
+      const kept = new Set(files.map(f => f.path));
+      const removed = (attachCfg.initial || []).filter(f => f?.path && !kept.has(f.path)).map(f => f.path);
+      if (removed.length) supabase.storage.from(ATTACH_BUCKET).remove(removed).catch(console.error);
+    }
     if (globalDialog.onConfirm) {
       if (globalDialog.type === 'prompt') {
         const trimmedInput = String(inputValue).trim();
+        const extra = attachCfg ? files : undefined;
         if (!trimmedInput || trimmedInput === '0') {
-          globalDialog.onConfirm('');
+          globalDialog.onConfirm('', extra);
         } else if (globalDialog.allowNote && String(noteValue).trim()) {
-          globalDialog.onConfirm(`${trimmedInput} (${String(noteValue).trim()})`);
+          globalDialog.onConfirm(`${trimmedInput} (${String(noteValue).trim()})`, extra);
         } else {
-          globalDialog.onConfirm(trimmedInput);
+          globalDialog.onConfirm(trimmedInput, extra);
         }
       } else {
         globalDialog.onConfirm();
@@ -47,6 +116,9 @@ export default function GlobalDialog() {
   };
 
   const handleCancel = () => {
+    if (newPaths.length) {
+      supabase.storage.from(ATTACH_BUCKET).remove(newPaths).catch(console.error);
+    }
     if (globalDialog.onCancel) {
       globalDialog.onCancel();
     }
@@ -141,6 +213,59 @@ export default function GlobalDialog() {
                       )}
                     </div>
                   )}
+                  {attachCfg && (
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-500 mb-1 ml-1">
+                        Chứng từ đính kèm (ảnh / PDF):
+                      </label>
+                      {files.length > 0 && (
+                        <ul className="mb-2 space-y-1.5">
+                          {files.map(f => {
+                            const isImg = (f.type || '').startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|heic)$/i.test(f.name || '');
+                            return (
+                              <li key={f.path || f.url} className="flex items-center gap-2 px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg">
+                                {isImg ? (
+                                  <img src={f.url} alt="" className="w-9 h-9 object-cover rounded border border-slate-200 shrink-0" />
+                                ) : (
+                                  <div className="w-9 h-9 flex items-center justify-center rounded bg-red-50 border border-red-100 shrink-0">
+                                    <FileText className="w-4 h-4 text-red-600" />
+                                  </div>
+                                )}
+                                <a href={f.url} target="_blank" rel="noopener noreferrer" className="flex-1 min-w-0 truncate text-sm text-indigo-700 hover:underline" title={f.name}>
+                                  {f.name}
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveFile(f.path)}
+                                  className="p-1 text-slate-400 hover:text-red-600 rounded"
+                                  title="Gỡ file"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*,application/pdf"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => handlePickFiles(e.target.files)}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="w-full flex items-center justify-center gap-2 px-4 py-2 border-2 border-dashed border-slate-300 rounded-lg text-sm text-slate-600 hover:border-indigo-400 hover:text-indigo-600 hover:bg-indigo-50/40 disabled:opacity-60 transition-colors"
+                      >
+                        {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                        {uploading ? 'Đang tải lên...' : 'Thêm ảnh / PDF chứng từ'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -175,7 +300,8 @@ export default function GlobalDialog() {
             )}
             <button
               onClick={handleConfirm}
-              className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-lg hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors"
+              disabled={uploading}
+              className="disabled:opacity-60 px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-lg hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors"
             >
               {globalDialog.type === 'alert' ? 'Đóng' : 'Xác nhận'}
             </button>

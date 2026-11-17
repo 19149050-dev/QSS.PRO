@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useMemo, useState, useRef, useEffect } from 'react';
-import { ClipboardList, FileClock, Layers3, Boxes, Plus, RotateCcw, Trash2, FileDown, Printer, X, SlidersHorizontal, UserCheck, FileBarChart, ChevronDown, AlertTriangle, PackageCheck } from 'lucide-react';
+import { ClipboardList, FileClock, Layers3, Boxes, Plus, RotateCcw, Trash2, FileDown, Printer, X, SlidersHorizontal, UserCheck, FileBarChart, ChevronDown, AlertTriangle, PackageCheck, Paperclip } from 'lucide-react';
 import { useStore, useAllowedProjects } from '@/store/useStore';
 import * as XLSX from 'xlsx-js-style';
 import PaymentMatrix, { PaymentMatrixFilters } from '@/components/PaymentMatrix';
@@ -253,7 +253,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
     setMaterialSheet(sheetKey, { ...currentSheet, [isExport ? 'exportRows' : 'rows']: nextRows });
   };
 
-  const handleUpdateCell = (rowId, colId, field, value) => {
+  const handleUpdateCell = (rowId, colId, field, value, extraFields = null) => {
     if (field === 'order' && !isExport && value) {
       const match = String(value).match(/\((PO.*?)\)/i);
       if (match) {
@@ -285,7 +285,8 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
               ...(row.values?.[colId] || { order: '', received: '' }),
               [field]: value,
               [`${field}UpdatedBy`]: userStr,
-              [`${field}UpdatedAt`]: timeStr
+              [`${field}UpdatedAt`]: timeStr,
+              ...(extraFields || {})
             }
           }
         };
@@ -416,11 +417,19 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
       historyInfo = `Cập nhật bởi: ${updatedBy} lúc ${updatedAt}`;
     }
 
-    openGlobalPrompt(msg, (newVal) => {
+    const allowAttach = field === 'received' && !isExport && !isAttendance;
+    const attachmentConfig = allowAttach
+      ? {
+          initial: row.values?.[item.id]?.receivedFiles || [],
+          folder: `material-docs/${selectedProject}/${item.id}`
+        }
+      : null;
+
+    openGlobalPrompt(msg, (newVal, files) => {
       if (newVal !== null) {
-        handleUpdateCell(row.id, item.id, field, newVal);
+        handleUpdateCell(row.id, item.id, field, newVal, allowAttach ? { receivedFiles: files || [] } : null);
       }
-    }, currentValue || '', 'Nhập liệu', 'text', true, null, null, 'Xóa', poOptions, historyInfo);
+    }, currentValue || '', 'Nhập liệu', 'text', true, null, null, 'Xóa', poOptions, historyInfo, attachmentConfig);
   };
 
   const addRow = () => {
@@ -972,6 +981,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                                   {materialItems.map((item) => {
                                     const orderVal = row.values?.[item.id]?.order ?? '';
                                     const receivedVal = row.values?.[item.id]?.received ?? '';
+                                    const receivedFiles = (!isAttendance && row.values?.[item.id]?.receivedFiles) || [];
                                     const hasOrder = orderVal.toString().trim() !== '';
                                     const hasReceived = receivedVal.toString().trim() !== '';
 
@@ -1015,13 +1025,32 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                                             {orderVal}
                                           </div>
                                         </td>
-                                        <td className={`p-0 transition-colors ${hasReceived ? 'border-[3px] border-red-500 z-10 relative bg-white' : 'border border-slate-800 bg-white hover:bg-slate-50'}`}>
+                                        <td className={`p-0 transition-colors ${hasReceived ? 'border-[3px] border-red-500 z-10 relative bg-white' : 'border border-slate-800 bg-white hover:bg-slate-50 relative'}`}>
                                           <div
                                             onClick={() => handleEditValue(row, item, 'received', receivedVal)}
                                             className={`w-full h-full p-1 sm:p-2 text-center cursor-pointer min-h-[28px] sm:min-h-[36px] flex items-center justify-center ${hasReceived ? 'font-black text-red-700' : 'text-slate-900 font-medium'}`}
                                           >
                                             {receivedVal}
                                           </div>
+                                          {receivedFiles.length > 0 && (
+                                            <a
+                                              href={receivedFiles[0].url}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                if (receivedFiles.length > 1) {
+                                                  e.preventDefault();
+                                                  handleEditValue(row, item, 'received', receivedVal);
+                                                }
+                                              }}
+                                              title={receivedFiles.length > 1 ? `${receivedFiles.length} chứng từ — bấm để xem` : `Xem chứng từ: ${receivedFiles[0].name}`}
+                                              className="absolute top-0 right-0 z-20 flex items-center gap-0.5 px-1 py-0.5 rounded-bl bg-indigo-600 text-white text-[9px] font-bold leading-none hover:bg-indigo-700"
+                                            >
+                                              <Paperclip className="w-2.5 h-2.5" />
+                                              {receivedFiles.length > 1 ? receivedFiles.length : ''}
+                                            </a>
+                                          )}
                                         </td>
                                       </Fragment>
                                     );

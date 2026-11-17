@@ -975,6 +975,10 @@ video {
   height: 0.5rem;
 }
 
+.h-2\.5 {
+  height: 0.625rem;
+}
+
 .h-20 {
   height: 5rem;
 }
@@ -1017,6 +1021,10 @@ video {
 
 .h-8 {
   height: 2rem;
+}
+
+.h-9 {
+  height: 2.25rem;
 }
 
 .h-\[100px\] {
@@ -1203,6 +1211,10 @@ video {
   width: 4rem;
 }
 
+.w-2\.5 {
+  width: 0.625rem;
+}
+
 .w-2\/5 {
   width: 40%;
 }
@@ -1281,6 +1293,10 @@ video {
 
 .w-8 {
   width: 2rem;
+}
+
+.w-9 {
+  width: 2.25rem;
 }
 
 .w-\[10\%\] {
@@ -1814,6 +1830,10 @@ video {
   gap: 0px;
 }
 
+.gap-0\.5 {
+  gap: 0.125rem;
+}
+
 .gap-1 {
   gap: 0.25rem;
 }
@@ -2052,6 +2072,10 @@ video {
 .rounded-t-2xl {
   border-top-left-radius: 1rem;
   border-top-right-radius: 1rem;
+}
+
+.rounded-bl {
+  border-bottom-left-radius: 0.25rem;
 }
 
 .rounded-bl-full {
@@ -5162,6 +5186,10 @@ input[type=number] {
   background-color: rgb(238 242 255 / 0.3);
 }
 
+.hover\:bg-indigo-50\/40:hover {
+  background-color: rgb(238 242 255 / 0.4);
+}
+
 .hover\:bg-indigo-50\/50:hover {
   background-color: rgb(238 242 255 / 0.5);
 }
@@ -5732,6 +5760,10 @@ input[type=number] {
 
 .disabled\:opacity-50:disabled {
   opacity: 0.5;
+}
+
+.disabled\:opacity-60:disabled {
+  opacity: 0.6;
 }
 
 .group\/input:focus-within .group-focus-within\/input\:text-indigo-500 {
