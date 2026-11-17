@@ -70,7 +70,12 @@ export default function GlobalDialog() {
       }
     } catch (err) {
       console.error('Lỗi upload chứng từ:', err);
-      alert('Không thể tải file lên. Vui lòng thử lại.');
+      const msg = String(err?.message || err || '');
+      if (/bucket not found/i.test(msg)) {
+        alert(`Không thể tải file lên: chưa có bucket "${ATTACH_BUCKET}" trên Supabase.\nHãy chạy file supabase/create_project_notes_bucket.sql trong Supabase SQL Editor.`);
+      } else {
+        alert(`Không thể tải file lên: ${msg || 'lỗi không xác định'}`);
+      }
     } finally {
       if (added.length) {
         setFiles(prev => [...prev, ...added]);

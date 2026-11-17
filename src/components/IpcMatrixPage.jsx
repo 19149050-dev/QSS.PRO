@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useMemo, useState, useRef, useEffect } from 'react';
-import { ClipboardList, FileClock, Layers3, Boxes, Plus, RotateCcw, Trash2, FileDown, Printer, X, SlidersHorizontal, UserCheck, FileBarChart, ChevronDown, AlertTriangle, PackageCheck, Paperclip } from 'lucide-react';
+import { ClipboardList, FileClock, Layers3, Boxes, Plus, RotateCcw, Trash2, FileDown, Printer, X, SlidersHorizontal, UserCheck, FileBarChart, ChevronDown, AlertTriangle, PackageCheck, Paperclip, FileText, Loader2 } from 'lucide-react';
 import { useStore, useAllowedProjects } from '@/store/useStore';
 import * as XLSX from 'xlsx-js-style';
 import PaymentMatrix, { PaymentMatrixFilters } from '@/components/PaymentMatrix';
@@ -228,6 +228,99 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
     };
     return parseDate(a.date) - parseDate(b.date);
   });
+
+  const [receiptPdfProgress, setReceiptPdfProgress] = useState(null);
+  const [isReceiptMenuOpen, setIsReceiptMenuOpen] = useState(false);
+  const receiptMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!isReceiptMenuOpen) return;
+    const onDown = (e) => {
+      if (receiptMenuRef.current && !receiptMenuRef.current.contains(e.target)) setIsReceiptMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [isReceiptMenuOpen]);
+
+  // PO của 1 ô nhận: ưu tiên mã PO ghi ở ô Nhận, nếu không có thì lấy theo ô Yêu cầu cùng dòng
+  const getCellPO = (cell) => {
+    const m = String(cell?.received || '').match(/\((PO.*?)\)/i) || String(cell?.order || '').match(/\((PO.*?)\)/i);
+    return m ? m[1].toUpperCase() : '';
+  };
+
+  // Đếm số phiếu đã upload theo từng PO để hiện trong menu
+  const receiptCountByPO = useMemo(() => {
+    const map = {};
+    let total = 0;
+    if (isExport || isAttendance) return { map, total };
+    (currentSheet.rows || []).forEach(r => {
+      materialItems.forEach(item => {
+        const cell = r.values?.[item.id];
+        const n = (cell?.receivedFiles || []).length;
+        if (!n) return;
+        total += n;
+        const po = getCellPO(cell) || '(Không có PO)';
+        map[po] = (map[po] || 0) + n;
+      });
+    });
+    return { map, total };
+  }, [currentSheet.rows, materialItems, isExport, isAttendance]);
+
+  const handleExportReceiptsPdf = async (po = 'ALL') => {
+    setIsReceiptMenuOpen(false);
+    if (receiptPdfProgress) return;
+    const { collectReceipts, buildReceiptsPdf } = await import('@/utils/receiptPdf');
+    const sourceRows = po === 'ALL'
+      ? (currentSheet.rows || [])
+      : (currentSheet.rows || []).map(r => {
+          const values = {};
+          materialItems.forEach(item => {
+            const cell = r.values?.[item.id];
+            if (cell && getCellPO(cell) === po) values[item.id] = cell;
+          });
+          return { ...r, values };
+        });
+    const receipts = collectReceipts(sourceRows, materialItems);
+    if (receipts.length === 0) {
+      openGlobalAlert(
+        po !== 'ALL'
+          ? `Chưa có chứng từ nào được upload cho ${po}.`
+          : 'Chưa có chứng từ nào được upload ở các ô Nhận.',
+        'Tổng phiếu yêu cầu'
+      );
+      return;
+    }
+    // Mở tab trước để không bị trình duyệt chặn popup
+    const win = window.open('', '_blank');
+    if (win) win.document.write('<p style="font-family:sans-serif;padding:24px">Đang tạo file PDF tổng phiếu yêu cầu...</p>');
+    setReceiptPdfProgress({ done: 0, total: receipts.length });
+    try {
+      const { blob, failed } = await buildReceiptsPdf(receipts, {
+        projectName: selectedProject,
+        onProgress: (done, total) => setReceiptPdfProgress({ done, total })
+      });
+      const url = URL.createObjectURL(blob);
+      const fileName = `Tong_phieu_yeu_cau_${selectedProject}${po !== 'ALL' ? `_${po}` : ''}.pdf`;
+      if (win) {
+        win.location.href = url;
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 5 * 60 * 1000);
+      if (failed.length) {
+        openGlobalAlert(`Có ${failed.length} file không đọc được (đã đánh dấu trong PDF):\n${failed.map(f => `• ${f.date} - ${f.itemName}: ${f.file.name}`).join('\n')}`, 'Tổng phiếu yêu cầu');
+      }
+    } catch (err) {
+      console.error('Lỗi tạo PDF tổng phiếu:', err);
+      if (win) win.close();
+      openGlobalAlert(`Không tạo được file PDF: ${err?.message || err}`, 'Lỗi');
+    } finally {
+      setReceiptPdfProgress(null);
+    }
+  };
 
   const handleUpdateName = (colId, newName) => {
     const nextItems = materialItems.map(item => item.id === colId ? { ...item, name: newName } : item);
@@ -868,6 +961,58 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                             <SlidersHorizontal className="h-3 w-3 sm:h-4 sm:w-4" />
                             CẤU HÌNH VẬT TƯ
                           </button>
+                        )}
+                        {!isAttendance && (
+                          <div className="relative" ref={receiptMenuRef}>
+                            <button
+                              type="button"
+                              onClick={() => setIsReceiptMenuOpen(o => !o)}
+                              disabled={!!receiptPdfProgress}
+                              title="Gộp chứng từ đã upload thành 1 file PDF theo thứ tự ngày"
+                              className="inline-flex items-center gap-1 sm:gap-2 rounded-md sm:rounded-xl border border-red-500 bg-white px-2.5 py-1 sm:px-4 sm:py-2 text-[11px] sm:text-sm font-semibold text-red-600 hover:bg-red-50 shadow-sm whitespace-nowrap disabled:opacity-70"
+                            >
+                              {receiptPdfProgress
+                                ? <Loader2 className="h-3 w-3 sm:h-4 sm:w-4 animate-spin" />
+                                : <FileText className="h-3 w-3 sm:h-4 sm:w-4" />}
+                              {receiptPdfProgress
+                                ? `ĐANG TẠO ${receiptPdfProgress.done}/${receiptPdfProgress.total}`
+                                : 'TỔNG PHIẾU YÊU CẦU'}
+                              {!receiptPdfProgress && <ChevronDown className={`h-3 w-3 sm:h-4 sm:w-4 transition-transform ${isReceiptMenuOpen ? 'rotate-180' : ''}`} />}
+                            </button>
+                            {isReceiptMenuOpen && (
+                              <div className="absolute left-0 top-full mt-1 z-50 w-64 rounded-xl border border-slate-200 bg-white shadow-xl py-1 text-sm">
+                                <button
+                                  type="button"
+                                  onClick={() => handleExportReceiptsPdf('ALL')}
+                                  className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left font-semibold text-slate-800 hover:bg-red-50"
+                                >
+                                  <span>Xuất toàn bộ</span>
+                                  <span className="text-xs font-bold text-red-600 bg-red-50 rounded-full px-2 py-0.5">{receiptCountByPO.total} phiếu</span>
+                                </button>
+                                <div className="my-1 border-t border-slate-100" />
+                                <div className="px-3 pt-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Xuất theo PO</div>
+                                <div className="max-h-64 overflow-y-auto">
+                                  {uniquePOs.length === 0 && (
+                                    <div className="px-3 py-2 text-xs text-slate-400">Chưa có PO nào</div>
+                                  )}
+                                  {uniquePOs.map(po => {
+                                    const n = receiptCountByPO.map[po] || 0;
+                                    return (
+                                      <button
+                                        key={po}
+                                        type="button"
+                                        onClick={() => handleExportReceiptsPdf(po)}
+                                        className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-red-50 ${n ? 'text-slate-800' : 'text-slate-400'}`}
+                                      >
+                                        <span className="font-medium">{po}</span>
+                                        <span className="text-xs">{n} phiếu</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </>
                     )}

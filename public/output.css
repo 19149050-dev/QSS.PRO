@@ -1071,6 +1071,10 @@ video {
   max-height: 9rem;
 }
 
+.max-h-64 {
+  max-height: 16rem;
+}
+
 .max-h-72 {
   max-height: 18rem;
 }
@@ -5764,6 +5768,10 @@ input[type=number] {
 
 .disabled\:opacity-60:disabled {
   opacity: 0.6;
+}
+
+.disabled\:opacity-70:disabled {
+  opacity: 0.7;
 }
 
 .group\/input:focus-within .group-focus-within\/input\:text-indigo-500 {
