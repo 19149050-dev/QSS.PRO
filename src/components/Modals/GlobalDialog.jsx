@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '@/store/useStore';
-import { AlertTriangle, CheckCircle, Info, X, Clock, Paperclip, FileText, Loader2, Upload } from 'lucide-react';
+import { AlertTriangle, CheckCircle, Info, X, Clock, Paperclip, FileText, Loader2, Upload, Pencil } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
 const ATTACH_BUCKET = 'project-notes';
@@ -18,15 +18,18 @@ export default function GlobalDialog() {
   const [files, setFiles] = useState([]);
   const [newPaths, setNewPaths] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const [isEditing, setIsEditing] = useState(true);
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
   const attachCfg = globalDialog.attachmentConfig;
+  const isViewMode = globalDialog.type === 'prompt' && !isEditing;
 
   useEffect(() => {
     if (globalDialog.isOpen) {
       setFiles(Array.isArray(globalDialog.attachmentConfig?.initial) ? globalDialog.attachmentConfig.initial : []);
       setNewPaths([]);
       setUploading(false);
+      setIsEditing(!globalDialog.viewFirst);
       if (globalDialog.type === 'prompt') {
         if (globalDialog.allowNote) {
           const match = String(globalDialog.defaultValue || '').match(/^(.*?)(?:\s*\((.*?)\))?$/);
@@ -36,12 +39,17 @@ export default function GlobalDialog() {
           setInputValue(globalDialog.defaultValue || '');
           setNoteValue('');
         }
-        setTimeout(() => inputRef.current?.focus(), 100);
+        if (!globalDialog.viewFirst) setTimeout(() => inputRef.current?.focus(), 100);
       } else {
         setInputValue(globalDialog.defaultValue || '');
       }
     }
-  }, [globalDialog.isOpen, globalDialog.defaultValue, globalDialog.type, globalDialog.allowNote]);
+  }, [globalDialog.isOpen, globalDialog.defaultValue, globalDialog.type, globalDialog.allowNote, globalDialog.viewFirst]);
+
+  const startEditing = () => {
+    setIsEditing(true);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  };
 
   if (!globalDialog.isOpen) return null;
 
@@ -160,7 +168,7 @@ export default function GlobalDialog() {
             </div>
             <div className="flex-1 pt-1">
               <h3 className="text-lg font-bold text-slate-900 mb-2">
-                {globalDialog.title}
+                {isViewMode ? 'Chi tiết' : globalDialog.title}
               </h3>
               <div className="text-slate-600 text-sm whitespace-pre-wrap leading-relaxed w-full">
                 {globalDialog.message}
@@ -180,12 +188,13 @@ export default function GlobalDialog() {
                     type={globalDialog.inputType || 'text'}
                     value={inputValue}
                     onChange={(e) => setInputValue(e.target.value)}
+                    readOnly={isViewMode}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleConfirm();
+                      if (e.key === 'Enter') { if (isViewMode) startEditing(); else handleConfirm(); }
                       if (e.key === 'Escape') handleCancel();
                     }}
-                    placeholder={globalDialog.inputPlaceholder || 'Nhập giá trị...'}
-                    className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-sm transition-shadow"
+                    placeholder={isViewMode ? '(Trống)' : (globalDialog.inputPlaceholder || 'Nhập giá trị...')}
+                    className={`w-full px-4 py-2 border rounded-lg focus:outline-none text-sm transition-shadow ${isViewMode ? 'bg-slate-100 border-slate-200 text-slate-700 font-semibold cursor-default' : 'bg-slate-50 border-slate-200 focus:ring-2 focus:ring-indigo-500 focus:border-transparent'}`}
                   />
                   {globalDialog.allowNote && (
                     <div>
@@ -196,7 +205,8 @@ export default function GlobalDialog() {
                         <select
                           value={noteValue}
                           onChange={(e) => setNoteValue(e.target.value)}
-                          className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-sm transition-shadow"
+                          disabled={isViewMode}
+                          className="disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100 disabled:cursor-default w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-sm transition-shadow"
                         >
                           <option value="">-- Chọn PO --</option>
                           {globalDialog.noteOptions.map(po => (
@@ -208,6 +218,7 @@ export default function GlobalDialog() {
                           type="text"
                           value={noteValue}
                           onChange={(e) => setNoteValue(e.target.value)}
+                          readOnly={isViewMode}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') handleConfirm();
                             if (e.key === 'Escape') handleCancel();
@@ -239,36 +250,46 @@ export default function GlobalDialog() {
                                 <a href={f.url} target="_blank" rel="noopener noreferrer" className="flex-1 min-w-0 truncate text-sm text-indigo-700 hover:underline" title={f.name}>
                                   {f.name}
                                 </a>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveFile(f.path)}
-                                  className="p-1 text-slate-400 hover:text-red-600 rounded"
-                                  title="Gỡ file"
-                                >
-                                  <X className="w-4 h-4" />
-                                </button>
+                                {!isViewMode && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveFile(f.path)}
+                                    className="p-1 text-slate-400 hover:text-red-600 rounded"
+                                    title="Gỡ file"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                )}
                               </li>
                             );
                           })}
                         </ul>
                       )}
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/*,application/pdf"
-                        multiple
-                        className="hidden"
-                        onChange={(e) => handlePickFiles(e.target.files)}
-                      />
-                      <button
-                        type="button"
-                        disabled={uploading}
-                        onClick={() => fileInputRef.current?.click()}
-                        className="w-full flex items-center justify-center gap-2 px-4 py-2 border-2 border-dashed border-slate-300 rounded-lg text-sm text-slate-600 hover:border-indigo-400 hover:text-indigo-600 hover:bg-indigo-50/40 disabled:opacity-60 transition-colors"
-                      >
-                        {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                        {uploading ? 'Đang tải lên...' : 'Thêm ảnh / PDF chứng từ'}
-                      </button>
+                      {isViewMode ? (
+                        files.length === 0 && (
+                          <div className="px-3 py-2 text-xs text-slate-400 bg-slate-50 border border-slate-200 rounded-lg">Chưa có chứng từ</div>
+                        )
+                      ) : (
+                        <>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/*,application/pdf"
+                            multiple
+                            className="hidden"
+                            onChange={(e) => handlePickFiles(e.target.files)}
+                          />
+                          <button
+                            type="button"
+                            disabled={uploading}
+                            onClick={() => fileInputRef.current?.click()}
+                            className="w-full flex items-center justify-center gap-2 px-4 py-2 border-2 border-dashed border-slate-300 rounded-lg text-sm text-slate-600 hover:border-indigo-400 hover:text-indigo-600 hover:bg-indigo-50/40 disabled:opacity-60 transition-colors"
+                          >
+                            {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                            {uploading ? 'Đang tải lên...' : 'Thêm ảnh / PDF chứng từ'}
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -279,7 +300,7 @@ export default function GlobalDialog() {
 
         <div className="bg-slate-50 px-6 py-4 flex items-center justify-between border-t border-slate-100">
           <div>
-            {globalDialog.type === 'prompt' && globalDialog.onDelete && (
+            {globalDialog.type === 'prompt' && globalDialog.onDelete && !isViewMode && (
               <button
                 onClick={() => {
                   const deleteFn = globalDialog.onDelete;
@@ -294,6 +315,24 @@ export default function GlobalDialog() {
               </button>
             )}
           </div>
+          {isViewMode ? (
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleCancel}
+              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors"
+            >
+              Đóng
+            </button>
+            <button
+              onClick={startEditing}
+              autoFocus
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-lg hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition-colors"
+            >
+              <Pencil className="w-4 h-4" />
+              Chỉnh sửa
+            </button>
+          </div>
+          ) : (
           <div className="flex items-center gap-3">
             {(globalDialog.type === 'confirm' || globalDialog.type === 'prompt') && (
               <button
@@ -311,6 +350,7 @@ export default function GlobalDialog() {
               {globalDialog.type === 'alert' ? 'Đóng' : 'Xác nhận'}
             </button>
           </div>
+          )}
         </div>
       </div>
     </div>

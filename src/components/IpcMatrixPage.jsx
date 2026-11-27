@@ -518,11 +518,15 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
         }
       : null;
 
+    // Ô vật tư đã có dữ liệu: mở ở chế độ xem, phải bấm "Chỉnh sửa" mới sửa được
+    const hasData = String(currentValue ?? '').trim() !== '' || (attachmentConfig?.initial?.length > 0);
+    const viewFirst = !isExport && !isAttendance && hasData;
+
     openGlobalPrompt(msg, (newVal, files) => {
       if (newVal !== null) {
         handleUpdateCell(row.id, item.id, field, newVal, allowAttach ? { receivedFiles: files || [] } : null);
       }
-    }, currentValue || '', 'Nhập liệu', 'text', true, null, null, 'Xóa', poOptions, historyInfo, attachmentConfig);
+    }, currentValue || '', 'Nhập liệu', 'text', true, null, null, 'Xóa', poOptions, historyInfo, attachmentConfig, viewFirst);
   };
 
   const addRow = () => {
