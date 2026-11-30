@@ -24,6 +24,7 @@ import EquipmentStoreView from '@/components/Views/EquipmentStoreView';
 import ChecklistView from '@/components/Views/ChecklistView';
 import ShopView from '@/components/Views/ShopView';
 import ApprovalView from '@/components/Views/ApprovalView';
+import QcRecordsView from '@/components/Views/QcRecordsView';
 
 export default function RootRouter() {
   const { activeTab } = useStore();
@@ -51,6 +52,10 @@ export default function RootRouter() {
       return <TeamAttendanceView />;
     case 'project-notes':
       return <ProjectNotesView />;
+    case 'qc-material':
+      return <QcRecordsView key="qc-material" kind="material" />;
+    case 'qc-quality':
+      return <QcRecordsView key="qc-quality" kind="quality" />;
     case 'equipment-store':
       return <EquipmentStoreView />;
     case 'approval':

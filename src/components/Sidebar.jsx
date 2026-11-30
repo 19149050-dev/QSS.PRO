@@ -3,6 +3,8 @@
 import React from 'react';
 import { useStore } from '@/store/useStore';
 import { 
+  PackageCheck,
+  ClipboardCheck,
   Home, 
   Building2, 
   Users, 
@@ -52,6 +54,8 @@ export default function Sidebar({ onCloseMobile }) {
     { label: 'Nhận Vật Tư', id: 'ipc-vat-tu', icon: Package },
     { label: 'Xuất Vật Tư', id: 'export-materials', icon: Package },
     { label: 'Điểm danh đội', id: 'team-attendance', icon: UserCheck },
+    { label: 'Hồ sơ QC Vật liệu', id: 'qc-material', icon: PackageCheck },
+    { label: 'Hồ sơ QC Chất lượng', id: 'qc-quality', icon: ClipboardCheck },
     { label: 'Ghi chú', id: 'project-notes', icon: PenTool },
     { label: 'Kho thiết bị', id: 'equipment-store', icon: Wrench },
   ];

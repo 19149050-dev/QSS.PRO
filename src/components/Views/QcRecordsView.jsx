@@ -1,0 +1,729 @@
+'use client';
+
+// Hồ sơ QC Vật liệu / Hồ sơ QC Chất lượng — dựng lại theo file Google Sheet nghiệm thu.
+// kind = 'material' (Đầu vào Vật liệu + PYC/BBNT/Kiểm tra VL) | 'quality' (Đầu vào + PYC/BBNT/Mastic/Sơn lót/Sơn phủ)
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createPortal } from 'react-dom';
+import { useStore, useAllowedProjects } from '@/store/useStore';
+import { supabase } from '@/lib/supabase';
+import {
+  ClipboardCheck, PackageCheck, Plus, Trash2, Printer, Settings2, Table2, ChevronLeft, ChevronRight,
+  Loader2, CheckCircle2, AlertTriangle, Search, FileText, Upload, X, Paperclip, ExternalLink, Files
+} from 'lucide-react';
+import {
+  DEFAULT_SETTINGS, SETTINGS_FIELDS, LIST_DEFS, MATERIAL_COLUMNS, QUALITY_COLUMNS, FORM_TABS,
+  mergeLists, computeRows, newRow, fmtDMY
+} from '@/components/qc/qcConfig';
+import QcForm, { QC_FORM_CSS } from '@/components/qc/QcForms';
+
+const TABLE = 'qc_sheets';
+
+const META = {
+  material: { title: 'HỒ SƠ QC VẬT LIỆU', hint: 'Nghiệm thu vật liệu đầu vào: phiếu yêu cầu, biên bản nghiệm thu, biên bản kiểm tra', icon: PackageCheck, inputLabel: 'Đầu vào Vật liệu', columns: MATERIAL_COLUMNS, mainField: 'tenVatLieu' },
+  quality: { title: 'HỒ SƠ QC CHẤT LƯỢNG', hint: 'Nghiệm thu công việc: phiếu yêu cầu, biên bản nghiệm thu, biên bản kiểm tra từng lớp sơn', icon: ClipboardCheck, inputLabel: 'Đầu vào', columns: QUALITY_COLUMNS, mainField: 'tenCongViec' }
+};
+
+const safeSeg = (s) => String(s || '')
+  .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
+  .replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'x';
+
+// Ô nhiều dòng tự giãn theo nội dung (kể cả khi chữ tự xuống dòng) để luôn hiện đủ, không bị cắt
+function AutoTextarea({ value, className, ...props }) {
+  const ref = useRef(null);
+  const fit = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  };
+  useLayoutEffect(fit, [value]);
+  useEffect(() => {
+    // chỉnh lại khi độ rộng cột thay đổi (đổi cỡ cửa sổ)
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
+  return <textarea ref={ref} rows={1} value={value} className={`${className} resize-none overflow-hidden block`} {...props} />;
+}
+
+const SLIP_FIELD_LABELS = {
+  kichThuocSoLuong: 'Kích thước - Số lượng',
+  ngayGiaoHang: 'Ngày giao hàng',
+  soKQTN: 'Số KQTN',
+  ngayKQTN: 'Ngày KQTN'
+};
+const SLIP_COL_LABELS = { phieuDat: 'Phiếu đặt hàng', phieuTN: 'Phiếu thí nghiệm', phieuNhan: 'Phiếu nhận hàng' };
+
+// Cửa sổ xem ảnh / PDF ngay trong trang (có chuyển qua lại, mở tab mới, thêm / gỡ file)
+function FileViewer({ files, index, setIndex, title, onClose, onAdd, onRemove, busy }) {
+  const f = files[index];
+  const isPdf = f.type === 'application/pdf' || /\.pdf($|\?)/i.test(f.name || f.url || '');
+  const [pdfUrl, setPdfUrl] = useState(null);
+  const [zoom, setZoom] = useState(false);
+  const [err, setErr] = useState('');
+  const [confirmDel, setConfirmDel] = useState(false);
+
+  useEffect(() => {
+    setZoom(false);
+    setErr('');
+    setPdfUrl(null);
+    setConfirmDel(false);
+    if (!isPdf) return undefined;
+    // PDF tải về dạng blob rồi mới nhúng, tránh bị chặn nhúng trực tiếp từ kho lưu trữ
+    let stop = false;
+    let obj = null;
+    fetch(f.url)
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.blob(); })
+      .then((b) => { if (stop) return; obj = URL.createObjectURL(new Blob([b], { type: 'application/pdf' })); setPdfUrl(obj); })
+      .catch((e) => { if (!stop) setErr(String(e?.message || e)); });
+    return () => { stop = true; if (obj) URL.revokeObjectURL(obj); };
+  }, [f.url, isPdf]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowLeft' && index > 0) setIndex(index - 1);
+      if (e.key === 'ArrowRight' && index < files.length - 1) setIndex(index + 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [index, files.length]);
+
+  const iconBtn = 'inline-flex items-center justify-center w-9 h-9 rounded-lg bg-white/10 text-white hover:bg-white/20 disabled:opacity-40';
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] flex flex-col bg-slate-900/85 backdrop-blur-sm" onClick={onClose}>
+      <div className="flex items-center gap-2 px-4 py-2.5 text-white" onClick={(e) => e.stopPropagation()}>
+        <FileText className="w-5 h-5 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold truncate" title={f.name}>{f.name}</div>
+          <div className="text-xs text-slate-300">{title} · {index + 1}/{files.length}</div>
+        </div>
+        {files.length > 1 && (
+          <>
+            <button type="button" className={iconBtn} disabled={index <= 0} onClick={() => setIndex(index - 1)} title="File trước (←)"><ChevronLeft className="w-5 h-5" /></button>
+            <button type="button" className={iconBtn} disabled={index >= files.length - 1} onClick={() => setIndex(index + 1)} title="File sau (→)"><ChevronRight className="w-5 h-5" /></button>
+          </>
+        )}
+        <a href={f.url} target="_blank" rel="noopener noreferrer" className={iconBtn} title="Mở trong tab mới"><ExternalLink className="w-4 h-4" /></a>
+        <button type="button" className={iconBtn} disabled={busy} onClick={onAdd} title="Thêm file"><Upload className="w-4 h-4" /></button>
+        <button
+          type="button"
+          onClick={() => (confirmDel ? onRemove(f) : setConfirmDel(true))}
+          className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg text-sm font-semibold ${confirmDel ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-white/10 text-white hover:bg-white/20'}`}
+          title="Gỡ file này"
+        >
+          <Trash2 className="w-4 h-4" />{confirmDel ? 'Bấm lần nữa để gỡ' : 'Gỡ'}
+        </button>
+        <button type="button" className={iconBtn} onClick={onClose} title="Đóng (Esc)"><X className="w-5 h-5" /></button>
+      </div>
+      <div className="flex-1 min-h-0 flex items-center justify-center p-3" onClick={onClose}>
+        {isPdf ? (
+          pdfUrl ? (
+            <iframe title={f.name} src={pdfUrl} className="w-full h-full max-w-5xl bg-white rounded-lg" onClick={(e) => e.stopPropagation()} />
+          ) : err ? (
+            <div className="text-white text-sm" onClick={(e) => e.stopPropagation()}>Không mở được PDF: {err}. <a className="underline" href={f.url} target="_blank" rel="noopener noreferrer">Mở trong tab mới</a></div>
+          ) : (
+            <Loader2 className="w-8 h-8 text-white animate-spin" />
+          )
+        ) : (
+          <div className="max-w-full max-h-full overflow-auto" onClick={(e) => e.stopPropagation()}>
+            <img
+              src={f.url}
+              alt={f.name}
+              onClick={() => setZoom((z) => !z)}
+              className={zoom ? 'max-w-none cursor-zoom-out' : 'max-w-full max-h-[calc(100vh-110px)] object-contain cursor-zoom-in'}
+            />
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+// Ô đính kèm file (ảnh / PDF) cho từng dòng — chỉ hiện biểu tượng; bấm là xem ngay ảnh / PDF
+function FilesCell({ files = [], folder, onChange, title = 'Phiếu' }) {
+  const inputRef = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [viewIdx, setViewIdx] = useState(null); // đang xem file thứ mấy (null = không mở)
+
+  const pick = async (e) => {
+    const list = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!list.length) return;
+    setBusy(true);
+    const added = [];
+    try {
+      for (const f of list) {
+        if (!(f.type.startsWith('image/') || f.type === 'application/pdf')) { alert(`"${f.name}" không phải ảnh hoặc PDF.`); continue; }
+        if (f.size > 20 * 1024 * 1024) { alert(`"${f.name}" vượt quá 20MB.`); continue; }
+        const ext = (f.name.split('.').pop() || 'bin').toLowerCase();
+        const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const { error } = await supabase.storage.from('project-notes').upload(path, f, { contentType: f.type });
+        if (error) throw error;
+        const { data } = supabase.storage.from('project-notes').getPublicUrl(path);
+        added.push({ name: f.name, url: data.publicUrl, path, type: f.type });
+      }
+    } catch (err) {
+      console.error('Lỗi tải phiếu:', err);
+      const msg = String(err?.message || err);
+      alert(/bucket not found/i.test(msg) ? 'Chưa có bucket "project-notes" trên Supabase. Chạy file supabase/create_project_notes_bucket.sql.' : `Không tải được file: ${msg}`);
+    } finally {
+      setBusy(false);
+    }
+    if (added.length) onChange([...files, ...added]);
+  };
+
+  const remove = (f) => {
+    supabase.storage.from('project-notes').remove([f.path]).catch(console.error);
+    const next = files.filter((x) => x.path !== f.path);
+    onChange(next);
+    if (!next.length) setViewIdx(null);
+    else setViewIdx((i) => Math.min(i ?? 0, next.length - 1));
+  };
+
+  return (
+    <div className="flex items-center justify-center py-1.5">
+      <input ref={inputRef} type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={pick} />
+      <button
+        type="button"
+        disabled={busy}
+        title={files.length ? `${title}: ${files.length} file — bấm để xem` : `Thêm ${title.toLowerCase()}`}
+        onClick={() => (files.length ? setViewIdx(0) : inputRef.current?.click())}
+        className={`relative inline-flex items-center justify-center w-8 h-8 rounded-lg transition ${files.length ? 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100' : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'}`}
+      >
+        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : files.length ? <Paperclip className="w-4 h-4" /> : <Upload className="w-4 h-4" />}
+        {files.length > 0 && !busy && (
+          <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[10px] font-bold leading-4 text-center">{files.length}</span>
+        )}
+      </button>
+      {viewIdx !== null && files[viewIdx] && (
+        <FileViewer
+          files={files}
+          index={viewIdx}
+          setIndex={setViewIdx}
+          title={title}
+          busy={busy}
+          onClose={() => setViewIdx(null)}
+          onAdd={() => inputRef.current?.click()}
+          onRemove={remove}
+        />
+      )}
+    </div>
+  );
+}
+
+// Bảng luôn có sẵn nhiều dòng trống để kéo đầy màn hình; gần hết thì tự thêm
+const MIN_ROWS = 60;
+const EXTEND_ROWS = 10;
+const rowHasData = (r) => Object.keys(r).some((k) => {
+  if (['id', 'khoi', 'tang', 'boMon', 'batDau', 'ketThuc', 'soKQTN', 'truc', 'checks'].includes(k)) return false;
+  const v = r[k];
+  return Array.isArray(v) ? v.length > 0 : String(v ?? '').trim() !== '';
+});
+
+const isHsqcTabId = (t) => t === 'hsqc';
+const blankRows = (kind, n) => Array.from({ length: n }, () => newRow(kind));
+
+export default function QcRecordsView({ kind = 'material' }) {
+  const meta = META[kind];
+  const { activeProject, setActiveProject, openGlobalConfirm } = useStore();
+  // Hồ sơ QC chỉ áp dụng cho công trình KHU 5 ĐỊNH HÒA
+  const isQcProject = (name) => String(name || '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
+    .toLowerCase().includes('khu 5 dinh hoa');
+  const projects = useAllowedProjects().filter((p) => isQcProject(p.name));
+  const selectedProject = (activeProject && projects.some((p) => p.name === activeProject)) ? activeProject : projects[0]?.name || '';
+
+  const [tab, setTab] = useState('input');
+  const [rows, setRows] = useState([]);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [listsRaw, setListsRaw] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [saveState, setSaveState] = useState('idle'); // idle | saving | saved | error | missing
+  const [selectedRowId, setSelectedRowId] = useState(null);
+  const [search, setSearch] = useState('');
+  const dirty = useRef({ rows: false, settings: false });
+  const timer = useRef(null);
+  const latest = useRef({});
+
+  const lists = useMemo(() => mergeLists(listsRaw), [listsRaw]);
+  const computed = useMemo(() => computeRows(kind, rows, lists, settings), [kind, rows, lists, settings]);
+  latest.current = { rows, settings, listsRaw, project: selectedProject };
+
+  // Điền gần hết bảng thì tự thêm dòng trống ở cuối
+  useEffect(() => {
+    if (!rows.length) return;
+    if (rows.slice(-5).some(rowHasData)) setRows((prev) => [...prev, ...blankRows(kind, EXTEND_ROWS)]);
+  }, [rows, kind]);
+
+  // ===== Tải dữ liệu =====
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedProject) { setLoading(false); return; }
+    setLoading(true);
+    setSaveState('idle');
+    (async () => {
+      const { data, error } = await supabase.from(TABLE).select('kind,data').eq('project_name', selectedProject).in('kind', [kind, 'settings']);
+      if (cancelled) return;
+      if (error) {
+        console.error('Lỗi tải hồ sơ QC:', error);
+        setSaveState(/relation|does not exist|schema cache/i.test(error.message || '') ? 'missing' : 'error');
+        setRows(blankRows(kind, MIN_ROWS));
+        setSettings(DEFAULT_SETTINGS);
+        setListsRaw({});
+      } else {
+        const sheet = data?.find((d) => d.kind === kind)?.data;
+        const conf = data?.find((d) => d.kind === 'settings')?.data;
+        const loaded = Array.isArray(sheet?.rows) && sheet.rows.length ? sheet.rows : [];
+        setRows(loaded.length >= MIN_ROWS ? loaded : [...loaded, ...blankRows(kind, MIN_ROWS - loaded.length)]);
+        setSettings({ ...DEFAULT_SETTINGS, ...(conf?.settings || {}) });
+        setListsRaw(conf?.lists || {});
+      }
+      dirty.current = { rows: false, settings: false };
+      setSelectedRowId(null);
+      setLoading(false);
+    })();
+    return () => { cancelled = true; };
+  }, [selectedProject, kind]);
+
+  // ===== Lưu (tự động, trễ 1 giây) =====
+  const flush = async () => {
+    const { rows: r, settings: st, listsRaw: ls, project } = latest.current;
+    if (!project) return;
+    const jobs = [];
+    if (dirty.current.rows) jobs.push({ project_name: project, kind, data: { rows: r }, updated_at: new Date().toISOString() });
+    if (dirty.current.settings) jobs.push({ project_name: project, kind: 'settings', data: { settings: st, lists: ls }, updated_at: new Date().toISOString() });
+    if (!jobs.length) return;
+    dirty.current = { rows: false, settings: false };
+    setSaveState('saving');
+    const { error } = await supabase.from(TABLE).upsert(jobs, { onConflict: 'project_name,kind' });
+    if (error) {
+      console.error('Lỗi lưu hồ sơ QC:', error);
+      setSaveState(/relation|does not exist|schema cache/i.test(error.message || '') ? 'missing' : 'error');
+    } else {
+      setSaveState('saved');
+    }
+  };
+  const scheduleSave = (what) => {
+    dirty.current[what] = true;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(flush, 1000);
+  };
+  useEffect(() => () => { clearTimeout(timer.current); flush(); }, []); // lưu nốt khi rời trang
+
+  const updateRows = (fn) => { setRows((prev) => fn(prev)); scheduleSave('rows'); };
+  const setCell = (id, key, value) => updateRows((prev) => prev.map((r) => (r.id === id ? { ...r, [key]: value } : r)));
+  const setChecks = (id, checks) => updateRows((prev) => prev.map((r) => (r.id === id ? { ...r, checks } : r)));
+  const addRows = (n = 1) => updateRows((prev) => [...prev, ...blankRows(kind, n)]);
+  const insertAfter = (id) => updateRows((prev) => {
+    const i = prev.findIndex((r) => r.id === id);
+    const next = [...prev];
+    next.splice(i + 1, 0, newRow(kind));
+    return next;
+  });
+  const deleteRow = (id) => {
+    const r = computed.find((x) => x.id === id);
+    const doDelete = () => updateRows((prev) => prev.filter((x) => x.id !== id));
+    if (r && r[meta.mainField]) {
+      openGlobalConfirm(`Xóa dòng ${r.stt}${r.soPhieu ? ` (${r.soPhieu})` : ''}? Các dòng phía sau sẽ được đánh lại STT và số biên bản.`, doDelete, 'Xóa dòng');
+    } else doDelete();
+  };
+  // ===== Upload phiếu (chỉ hồ sơ vật liệu): chọn đúng loại phiếu, web đọc và điền vào bảng =====
+  const [slip, setSlip] = useState(null); // đang đọc: { kind, i, n, pct }
+  const [slipReport, setSlipReport] = useState(null); // kết quả: [{ name, status, stt, filled, col, note }]
+  const slipInputRef = useRef(null);
+  const slipKindRef = useRef('dat');
+  const pickSlips = (k) => { if (slip) return; slipKindRef.current = k; slipInputRef.current?.click(); };
+  const SLIP_COL = { dat: 'phieuDat', nhan: 'phieuNhan', tn: 'phieuTN' };
+  const onUploadSlips = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    const slipKind = slipKindRef.current;
+    if (!files.length || slip) return;
+    const { readFileDoc, analyzeSlip } = await import('@/utils/qcImageOcr');
+    const col = SLIP_COL[slipKind];
+    const report = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      setSlip({ kind: slipKind, i: i + 1, n: files.length, pct: 0 });
+      try {
+        if (!(f.type.startsWith('image/') || f.type === 'application/pdf')) { report.push({ name: f.name, status: 'error', note: 'Không phải ảnh hoặc PDF.' }); continue; }
+        if (f.size > 20 * 1024 * 1024) { report.push({ name: f.name, status: 'error', note: 'File vượt quá 20MB.' }); continue; }
+        // 1) lưu file lên kho
+        const ext = (f.name.split('.').pop() || 'bin').toLowerCase();
+        const path = `qc-docs/${safeSeg(selectedProject)}/${kind}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const up = await supabase.storage.from('project-notes').upload(path, f, { contentType: f.type });
+        if (up.error) throw up.error;
+        const fileObj = { name: f.name, url: supabase.storage.from('project-notes').getPublicUrl(path).data.publicUrl, path, type: f.type };
+        // 2) đọc phiếu theo đúng loại đã chọn
+        const { text, pages } = await readFileDoc(f, (pct) => setSlip({ kind: slipKind, i: i + 1, n: files.length, pct }), { quantityCells: slipKind === 'dat' });
+        const { fields } = analyzeSlip(text, lists, pages, slipKind);
+        // 3) chọn dòng. Phiếu đặt hàng: dòng trống đầu tiên.
+        //    Phiếu nhận hàng / thí nghiệm: dòng đã có đơn hàng mà chưa có loại phiếu này, không có thì dòng trống.
+        const cur = latest.current.rows;
+        const isEmpty = (r) => !r.kichThuocSoLuong && !(r.phieuDat || []).length && !(r.phieuNhan || []).length && !(r.phieuTN || []).length;
+        const hasOrder = (r) => !!(r.kichThuocSoLuong || (r.phieuDat || []).length);
+        let target = slipKind === 'dat' ? cur.find(isEmpty) : (cur.find((r) => hasOrder(r) && !(r[col] || []).length) || cur.find(isEmpty));
+        const stt = target ? cur.indexOf(target) + 1 : cur.length + 1;
+        if (!target) { target = newRow(kind); updateRows((prev) => [...prev, target]); }
+        const id = target.id;
+        updateRows((prev) => prev.map((x) => (x.id === id ? { ...x, ...fields, [col]: [...(x[col] || []), fileObj] } : x)));
+        const filled = Object.keys(fields).filter((k) => SLIP_FIELD_LABELS[k]);
+        report.push({ name: f.name, status: filled.length ? 'ok' : 'warn', stt: String(stt).padStart(4, '0'), filled, col, note: filled.length ? '' : (slipKind === 'dat' ? 'Chưa nhận ra loại hàng có số lượng. File đã được đính kèm, hãy nhập tay.' : 'Chưa đọc được thông tin. File đã được đính kèm, hãy nhập tay.') });
+        await new Promise((r) => setTimeout(r, 80)); // cho state cập nhật trước khi xử lý file kế tiếp
+      } catch (err) {
+        console.error('Lỗi upload phiếu:', err);
+        const msg = String(err?.message || err);
+        report.push({ name: f.name, status: 'error', note: /bucket not found/i.test(msg) ? 'Chưa có bucket "project-notes" trên Supabase — chạy file supabase/create_project_notes_bucket.sql.' : msg });
+      }
+    }
+    setSlip(null);
+    setSlipReport(report);
+  };
+
+  const updateSettings = (key, value) => { setSettings((s) => ({ ...s, [key]: value })); scheduleSave('settings'); };
+  const updateList = (key, value) => { setListsRaw((l) => ({ ...l, [key]: value })); scheduleSave('settings'); };
+
+  // ===== Biểu mẫu =====
+  const filledRows = computed.filter((r) => r.soPhieu);
+  const currentFormRow = filledRows.find((r) => r.id === selectedRowId) || filledRows[0] || null;
+  const formIdx = currentFormRow ? filledRows.indexOf(currentFormRow) : -1;
+  // Chọn IPC để in: mặc định là IPC của dòng đang xem
+  const [ipcPick, setIpcPick] = useState('');
+  const ipcOptions = [...new Set(filledRows.map((r) => r.ipc || '').filter(Boolean))].sort();
+  const ipcSelected = ipcPick && ipcOptions.includes(ipcPick) ? ipcPick : (currentFormRow?.ipc || ipcOptions[0] || '');
+  const ipcRows = filledRows.filter((r) => (r.ipc || '') === ipcSelected);
+
+  // In theo bộ: với mỗi dòng in lần lượt các phiếu trong formIds (vd. vật liệu: 1 PYC → 2 BBNT → 3 Kiểm tra)
+  const printForms = (rowsToPrint, formIds, label) => {
+    if (!rowsToPrint.length || (formIds && !formIds.length)) return;
+    // Mỗi phiếu có lề in riêng (trang có tên) nên khi đổi sang phiếu khác trình duyệt tự sang trang mới.
+    // Chỉ chèn lệnh ngắt trang khi hai phiếu liền nhau cùng loại — chèn thêm lúc khác sẽ sinh trang trắng.
+    let html = '';
+    let prevFormId = null;
+    rowsToPrint.forEach((r) => (formIds || formIdsFor(r)).forEach((formId) => {
+      if (prevFormId === formId) html += '<div style="break-after:page;page-break-after:always;height:0"></div>';
+      html += renderToStaticMarkup(<QcForm kind={kind} formId={formId} row={r} settings={settings} lists={lists} />);
+      prevFormId = formId;
+    }));
+    const w = window.open('', '_blank');
+    if (!w) { alert('Trình duyệt đã chặn cửa sổ in. Hãy cho phép popup cho trang này.'); return; }
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${label} - ${selectedProject}</title>
+      <style>${QC_FORM_CSS}@page{size:A4 portrait;margin:0}body{margin:0;background:#fff}</style></head>
+      <body>${html}<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`);
+    w.document.close();
+  };
+  const allFormIds = FORM_TABS[kind].map((f) => f.id);
+  // Bộ phiếu theo nội dung: bả bột/mastic → 1-2-3, lót → 1-2-4, phủ → 1-2-5 (không nhận ra thì in đủ)
+  const formIdsFor = (row) => {
+    if (kind !== 'quality' || !row) return allFormIds;
+    const t = `${row.cauKien || ''} ${row.tenCongViec || ''}`.toLowerCase();
+    const third = /mastic|bả|ba bot/.test(t) ? 'mastic' : /lót|lot/.test(t) ? 'sonLot' : /phủ|phu/.test(t) ? 'sonPhu' : null;
+    return third ? ['pyc', 'bbnt', third] : allFormIds;
+  };
+  const currentFormLabel = isHsqcTabId(tab) ? 'Bộ phiếu' : (FORM_TABS[kind].find((f) => f.id === tab)?.label || 'Phiếu');
+
+  // Cột cam (số phiếu, BBNT, checklist, mã, số BB, đợt, hạng mục) tự tính — không hiện trong bảng
+  const visibleCols = meta.columns.filter((col) => col.type !== 'hidden');
+  const Icon = meta.icon;
+  const visibleRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return computed;
+    return computed.filter((r) => Object.values(r).some((v) => typeof v === 'string' && v.toLowerCase().includes(q)));
+  }, [computed, search]);
+
+  // ===== Ô nhập trong bảng =====
+  const renderCell = (col, r) => {
+    const v = r[col.key] ?? '';
+    if (col.type === 'files') {
+      return <FilesCell files={r[col.key] || []} title={col.title || col.label} folder={`qc-docs/${safeSeg(selectedProject)}/${kind}/${r.id}`} onChange={(next) => setCell(r.id, col.key, next)} />;
+    }
+    const base = 'w-full bg-transparent px-1.5 py-1 text-[12px] focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-400 rounded';
+    if (col.type === 'stt' || col.type === 'computed') {
+      return <div className="px-1.5 py-1 text-[12px] whitespace-nowrap">{v}</div>;
+    }
+    if (col.type === 'date') {
+      return <input type="date" className={base} value={v} onChange={(e) => setCell(r.id, col.key, e.target.value)} />;
+    }
+    if (col.type === 'textarea') {
+      return <AutoTextarea className={`${base} leading-snug`} value={v} onChange={(e) => setCell(r.id, col.key, e.target.value)} />;
+    }
+    if (col.type === 'select') {
+      const raw = lists[col.list] || [];
+      const opts = raw.map((o) => (typeof o === 'string' ? { value: o, label: o } : { value: o[col.optValue], label: col.optValue === 'code' ? `${o.code} — ${o.name}` : o.name }));
+      if (col.free) {
+        const dl = `dl-${col.key}`;
+        return <>
+          <input list={dl} className={base} value={v} onChange={(e) => setCell(r.id, col.key, e.target.value)} />
+          <datalist id={dl}>{opts.map((o) => <option key={o.value} value={o.value} />)}</datalist>
+        </>;
+      }
+      return (
+        <select className={`${base} cursor-pointer`} value={v} onChange={(e) => setCell(r.id, col.key, e.target.value)}>
+          <option value="" />
+          {v && !opts.some((o) => o.value === v) && <option value={v}>{v}</option>}
+          {opts.map((o) => <option key={o.value} value={o.value}>{col.optValue === 'code' ? o.value : o.label}</option>)}
+        </select>
+      );
+    }
+    return <input className={base} value={v} onChange={(e) => setCell(r.id, col.key, e.target.value)} />;
+  };
+
+  const SaveBadge = () => {
+    const map = {
+      saving: [<Loader2 key="i" className="w-3.5 h-3.5 animate-spin" />, 'Đang lưu...', 'text-slate-500'],
+      saved: [<CheckCircle2 key="i" className="w-3.5 h-3.5" />, 'Đã lưu', 'text-emerald-600'],
+      error: [<AlertTriangle key="i" className="w-3.5 h-3.5" />, 'Lỗi lưu dữ liệu', 'text-red-600'],
+      missing: [<AlertTriangle key="i" className="w-3.5 h-3.5" />, 'Chưa có bảng qc_sheets', 'text-red-600']
+    };
+    const m = map[saveState];
+    if (!m) return null;
+    return <span className={`inline-flex items-center gap-1 text-xs font-semibold ${m[2]}`}>{m[0]}{m[1]}</span>;
+  };
+
+  const tabs = [{ id: 'input', label: meta.inputLabel, icon: Table2 }, ...FORM_TABS[kind].map((f) => ({ ...f, icon: FileText })), { id: 'config', label: 'Cấu hình', icon: Settings2 }, { id: 'hsqc', label: 'HSQC', icon: Files }];
+  const isHsqc = tab === 'hsqc'; // HSQC = tổng cả bộ phiếu 1-2-3 của dòng đang chọn
+  const isFormTab = isHsqc || FORM_TABS[kind].some((f) => f.id === tab);
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <style>{QC_FORM_CSS}</style>
+      {slipReport && (() => {
+        const ok = slipReport.filter((r) => r.status === 'ok').length;
+        const warn = slipReport.filter((r) => r.status === 'warn').length;
+        const err = slipReport.filter((r) => r.status === 'error').length;
+        return (
+          <div className="fixed inset-0 z-[9998] flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={() => setSlipReport(null)} />
+            <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden">
+              <div className="p-5 pb-3">
+                <h3 className="text-lg font-bold text-slate-900">Kết quả upload phiếu</h3>
+                <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold">
+                  {ok > 0 && <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">{ok} phiếu đã điền</span>}
+                  {warn > 0 && <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">{warn} phiếu cần nhập tay</span>}
+                  {err > 0 && <span className="px-2.5 py-1 rounded-full bg-red-50 text-red-700 border border-red-200">{err} phiếu lỗi</span>}
+                </div>
+              </div>
+              <div className="flex-1 overflow-auto px-5 space-y-2.5">
+                {slipReport.map((r, i) => (
+                  <div key={i} className={`rounded-xl border p-3 ${r.status === 'ok' ? 'border-emerald-200 bg-emerald-50/50' : r.status === 'warn' ? 'border-amber-200 bg-amber-50/50' : 'border-red-200 bg-red-50/50'}`}>
+                    <div className="flex items-start gap-2.5">
+                      {r.status === 'ok' ? <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" /> : r.status === 'warn' ? <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" /> : <X className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-semibold text-slate-800 truncate" title={r.name}>{r.name}</div>
+                        {r.stt && <div className="text-xs text-slate-500 mt-0.5">Điền vào dòng <b className="text-slate-700">{r.stt}</b>{r.col ? ` · đính kèm vào ${SLIP_COL_LABELS[r.col]}` : ''}</div>}
+                        {r.filled?.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {r.filled.map((k) => <span key={k} className="px-2 py-0.5 rounded-md bg-white border border-emerald-200 text-[11px] font-medium text-emerald-800">{SLIP_FIELD_LABELS[k]}</span>)}
+                          </div>
+                        )}
+                        {r.note && <div className={`mt-1.5 text-xs ${r.status === 'error' ? 'text-red-700' : 'text-amber-700'}`}>{r.note}</div>}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="p-5 pt-3 flex items-center justify-between gap-3">
+                <p className="text-xs text-slate-500">Hãy đối chiếu các ô đã điền với phiếu gốc.</p>
+                <button type="button" autoFocus onClick={() => setSlipReport(null)} className="px-5 py-2 text-sm font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700">Đã hiểu</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+      {saveState === 'missing' && (
+        <div className="mx-4 md:mx-6 mt-3 p-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
+          Chưa có bảng <b>qc_sheets</b> trên Supabase nên dữ liệu <b>chưa được lưu</b>. Hãy chạy file <code>supabase/create_qc_sheets.sql</code> trong Supabase SQL Editor rồi tải lại trang.
+        </div>
+      )}
+
+      {/* Tabs (giống các tab trong Sheet) */}
+      <div className="px-4 md:px-6 pt-3 flex items-end gap-2 border-b border-slate-200 bg-slate-50">
+        <div className="flex gap-1 overflow-x-auto min-w-0">
+        {tabs.map((t) => {
+          const TIcon = t.icon;
+          const active = tab === t.id;
+          return (
+            <button key={t.id} type="button" onClick={() => setTab(t.id)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-t-lg border border-b-0 whitespace-nowrap transition ${active ? 'bg-white text-indigo-700 border-slate-200 -mb-px' : 'bg-transparent text-slate-500 border-transparent hover:text-slate-800'}`}>
+              <TIcon className="w-4 h-4" />{t.label}
+            </button>
+          );
+        })}
+        </div>
+        <div className="ml-auto flex items-center gap-3 pb-2 shrink-0">
+          {kind === 'material' && (
+            <>
+              <input ref={slipInputRef} type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={onUploadSlips} />
+              {[
+                { k: 'dat', label: 'Phiếu đặt hàng' },
+                { k: 'nhan', label: 'Phiếu nhận hàng' },
+                { k: 'tn', label: 'Phiếu thí nghiệm' }
+              ].map((b) => {
+                const active = slip?.kind === b.k;
+                return (
+                  <button key={b.k} type="button" onClick={() => pickSlips(b.k)} disabled={!!slip}
+                    title={`Chọn ảnh hoặc PDF ${b.label.toLowerCase()} — web tự đọc và điền vào bảng`}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60 whitespace-nowrap">
+                    {active ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                    {active ? `Đang đọc ${slip.i}/${slip.n} — ${slip.pct}%` : b.label}
+                  </button>
+                );
+              })}
+            </>
+          )}
+          {saveState === 'error' && <SaveBadge />}
+          {tab === 'input' && (
+            <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm số phiếu, vật liệu, ghi chú..." className="pl-8 pr-3 py-2 text-sm border border-slate-200 rounded-xl w-64 focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+            </div>
+          )}
+          <select
+            value={selectedProject}
+            onChange={(e) => { flush(); setActiveProject(e.target.value); }}
+            className="px-3 py-1.5 bg-indigo-50 border border-indigo-200 rounded-xl text-sm font-bold text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            {projects.map((p) => <option key={p.id} value={p.name}>{p.name}</option>)}
+          </select>
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-auto bg-slate-50 p-3 md:p-5">
+        {loading ? (
+          <div className="flex items-center justify-center py-20 text-slate-500 gap-2"><Loader2 className="w-5 h-5 animate-spin" />Đang tải...</div>
+        ) : !selectedProject ? (
+          <div className="text-center py-20 text-slate-500">Chưa có công trình nào.</div>
+        ) : tab === 'input' ? (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col min-h-0">
+            <div className="overflow-auto max-h-[calc(100vh-260px)]">
+              <table className="border-collapse text-slate-800" style={{ minWidth: visibleCols.reduce((a, c) => a + c.w, 70) }}>
+                <thead className="sticky top-0 z-20">
+                  <tr>
+                    {visibleCols.map((c) => (
+                      <th key={c.key} style={{ width: c.w, minWidth: c.w }} title={c.title || c.label} className="bg-sky-200 border border-slate-700 px-1.5 py-2 text-[11px] font-bold text-left align-bottom leading-tight">{c.label}</th>
+                    ))}
+                    <th className="bg-sky-200 border border-slate-700 w-[70px]" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((r) => (
+                    <tr key={r.id} className="group hover:bg-indigo-50/40">
+                      {visibleCols.map((c) => (
+                        <td key={c.key} className={`border border-slate-300 align-top p-0 ${c.type === 'computed' || c.type === 'stt' ? 'bg-orange-100/70' : 'bg-white'} ${c.key === 'stt' ? 'text-right' : ''}`}>
+                          {renderCell(c, r)}
+                        </td>
+                      ))}
+                      <td className="border border-slate-300 bg-white px-1 align-top">
+                        <div className="flex items-center gap-0.5 opacity-40 group-hover:opacity-100">
+                          <button type="button" title="Chèn dòng bên dưới" onClick={() => insertAfter(r.id)} className="p-1 rounded hover:bg-emerald-100 text-emerald-600"><Plus className="w-3.5 h-3.5" /></button>
+                          <button type="button" title="Xóa dòng" onClick={() => deleteRow(r.id)} className="p-1 rounded hover:bg-red-100 text-red-600"><Trash2 className="w-3.5 h-3.5" /></button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : isFormTab ? (
+          <div className="flex flex-col gap-3">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-slate-600">Phiếu:</span>
+              <button type="button" disabled={formIdx <= 0} onClick={() => setSelectedRowId(filledRows[formIdx - 1].id)} className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40"><ChevronLeft className="w-4 h-4" /></button>
+              <select value={currentFormRow?.id || ''} onChange={(e) => setSelectedRowId(e.target.value)} className="px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold max-w-[520px] focus:outline-none focus:ring-2 focus:ring-indigo-400">
+                {filledRows.length === 0 && <option value="">Chưa có dòng nào được nhập</option>}
+                {filledRows.map((r) => (
+                  <option key={r.id} value={r.id}>{r.stt} · {r[meta.mainField]}{kind === 'quality' ? ` · ${r.khoi || ''} T${r.tang || ''}` : ` · đợt ${r.dot}`} · NT {fmtDMY(r.ngayNghiemThu) || '—'} · {r.ipc || 'chưa có IPC'}</option>
+                ))}
+              </select>
+              <button type="button" disabled={formIdx < 0 || formIdx >= filledRows.length - 1} onClick={() => setSelectedRowId(filledRows[formIdx + 1].id)} className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40"><ChevronRight className="w-4 h-4" /></button>
+              <span className="text-xs text-slate-400">{filledRows.length ? `${formIdx + 1}/${filledRows.length}` : ''}</span>
+              <div className="ml-auto flex gap-2">
+                {!isHsqc && (
+                  <button type="button" disabled={!currentFormRow} onClick={() => printForms([currentFormRow], [tab], currentFormLabel)} title="In riêng phiếu đang xem" className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"><Printer className="w-4 h-4" />In phiếu này</button>
+                )}
+                <button type="button" disabled={!currentFormRow} onClick={() => printForms([currentFormRow], formIdsFor(currentFormRow), 'Bộ phiếu')} title="In bộ phiếu của dòng đang xem theo nội dung công việc" className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"><Printer className="w-4 h-4" />In bộ phiếu này ({formIdsFor(currentFormRow).length} phiếu)</button>
+                <select value={ipcSelected} onChange={(e) => setIpcPick(e.target.value)} disabled={!ipcOptions.length} className="px-3 py-2 border border-indigo-300 rounded-xl text-sm font-semibold text-indigo-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 disabled:opacity-50" title="Chọn IPC cần in">
+                  {!ipcOptions.length && <option value="">Chưa có IPC</option>}
+                  {ipcOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+                <button type="button" disabled={!ipcRows.length} onClick={() => printForms(ipcRows, null, `In theo ${ipcSelected}`)} title="In toàn bộ các bộ phiếu của IPC đã chọn" className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"><Printer className="w-4 h-4" />In theo IPC ({ipcRows.length} bộ)</button>
+              </div>
+            </div>
+            {currentFormRow ? (
+              <div className="overflow-auto">
+                {isHsqc ? (
+                  <div className="flex flex-col items-center gap-6">
+                    {FORM_TABS[kind].filter((f) => formIdsFor(currentFormRow).includes(f.id)).map((f, i, arr) => (
+                      <div key={f.id}>
+                        <div className="mb-1.5 text-xs font-bold text-slate-500">Phiếu {i + 1}/{arr.length} — {f.label}</div>
+                        <div className="shadow-lg w-fit border border-slate-200">
+                          <QcForm kind={kind} formId={f.id} row={currentFormRow} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(currentFormRow.id, c)} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="shadow-lg mx-auto w-fit border border-slate-200">
+                    <QcForm kind={kind} formId={tab} row={currentFormRow} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(currentFormRow.id, c)} />
+                  </div>
+                )}
+                <p className="text-center text-xs text-slate-400 mt-2">Bấm vào ô vuông để đánh dấu Đạt / Không đạt — được lưu cùng dòng dữ liệu.</p>
+              </div>
+            ) : (
+              <div className="text-center py-16 text-slate-500">Chưa có dòng nào có {kind === 'material' ? 'tên vật liệu' : 'tên công việc'} ở tab {meta.inputLabel}.</div>
+            )}
+          </div>
+        ) : (
+          // ===== Cấu hình (tab Dữ liệu) =====
+          <div className="grid gap-4 xl:grid-cols-2">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+              <h3 className="font-bold text-slate-800 mb-1">Cài đặt chung (dùng cho 2 hồ sơ)</h3>
+              <p className="text-xs text-slate-500 mb-3">Tiền tố mã phiếu và giá trị mặc định cho dòng mới. Nội dung cố định của phiếu (tên công ty, người ký, số hợp đồng...) lấy đúng như file Sheet gốc.</p>
+              <div className="grid gap-2">
+                {SETTINGS_FIELDS.map((f) => (
+                  <label key={f.key} className="grid grid-cols-[190px_1fr] items-center gap-2 text-sm">
+                    <span className="font-semibold text-slate-600">{f.label}</span>
+                    <input value={settings[f.key] || ''} onChange={(e) => updateSettings(f.key, e.target.value)} className="px-2.5 py-1.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-col gap-4">
+              {LIST_DEFS.map((def) => {
+                const items = lists[def.key] || [];
+                return (
+                  <div key={def.key} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+                    <div className="flex items-center justify-between mb-2">
+                      <h3 className="font-bold text-slate-800">{def.label} <span className="text-xs font-normal text-slate-400">({items.length})</span></h3>
+                      <button type="button" onClick={() => updateList(def.key, [...items, def.simple ? '' : Object.fromEntries(def.fields.map((f) => [f.k, '']))])} className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 px-2 py-1 rounded-lg"><Plus className="w-3.5 h-3.5" />Thêm</button>
+                    </div>
+                    <div className="max-h-64 overflow-auto">
+                      <table className="w-full text-sm">
+                        {!def.simple && <thead><tr>{def.fields.map((f) => <th key={f.k} className="text-left text-xs text-slate-500 font-semibold px-1 pb-1">{f.l}</th>)}<th /></tr></thead>}
+                        <tbody>
+                          {items.map((it, i) => (
+                            <tr key={i}>
+                              {def.simple ? (
+                                <td className="p-0.5"><input value={it} onChange={(e) => updateList(def.key, items.map((x, j) => (j === i ? e.target.value : x)))} className="w-full px-2 py-1 border border-slate-200 rounded-md" /></td>
+                              ) : def.fields.map((f) => (
+                                <td key={f.k} className="p-0.5"><input value={it[f.k] || ''} onChange={(e) => updateList(def.key, items.map((x, j) => (j === i ? { ...x, [f.k]: e.target.value } : x)))} className="w-full px-2 py-1 border border-slate-200 rounded-md" /></td>
+                              ))}
+                              <td className="w-8 text-center"><button type="button" onClick={() => updateList(def.key, items.filter((_, j) => j !== i))} className="p-1 text-slate-400 hover:text-red-600"><Trash2 className="w-3.5 h-3.5" /></button></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
