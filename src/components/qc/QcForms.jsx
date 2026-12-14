@@ -14,5 +14,5 @@ export default function QcForm({ kind, formId, row, interactive, onChecksChange 
   if (!view) return null;
   const checks = row.checks || {};
   const onToggle = interactive && onChecksChange ? (addrKey, val) => onChecksChange({ ...checks, [addrKey]: val }) : null;
-  return <SheetForm layout={view.layout} values={view.values} checks={checks} onToggle={onToggle} />;
+  return <SheetForm layout={view.layout} values={view.values} checks={checks} onToggle={onToggle} keyPrefix={/2$/.test(formId) ? `${view.layout.id}#2` : view.layout.id} />;
 }

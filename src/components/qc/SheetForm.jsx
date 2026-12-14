@@ -73,7 +73,7 @@ function cellCss(st = {}, isNumberLike) {
   return css;
 }
 
-export default function SheetForm({ layout, values, checks = {}, onToggle = null }) {
+export default function SheetForm({ layout, values, checks = {}, onToggle = null, keyPrefix = null }) {
   if (!layout) return null;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const tableW = layout.cols.reduce((a, b) => a + b, 0);
@@ -121,7 +121,7 @@ export default function SheetForm({ layout, values, checks = {}, onToggle = null
       let numberLike = false;
       if (e) {
         if (e.b !== undefined) {
-          const addrKey = `${layout.id}!${colName(c)}${r + 1}`;
+          const addrKey = `${keyPrefix || layout.id}!${colName(c)}${r + 1}`;
           const on = checks[addrKey] !== undefined ? !!checks[addrKey] : !!e.b;
           content = (
             <span

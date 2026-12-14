@@ -71,7 +71,7 @@ export const DEFAULT_LISTS = {
     { name: 'Phạm Ngọc Tấn', chucVu: 'Giám sát' }, { name: 'Cù Chính Sỹ', chucVu: 'Giám sát' }
   ],
   tinhTrang: ['Chưa ký', 'Đã ký', 'Đang xuất', 'Đang BCE'],
-  ipc: Array.from({ length: 20 }, (_, i) => `IPC ${String(i + 1).padStart(2, '0')}`),
+  ipc: Array.from({ length: 20 }, (_, i) => `IPC ${String(i + 1).padStart(2, '0')}`).toSpliced(4, 0, 'Bổ sung'),
   nhaCungCap: ['Vinakyoei', 'Macco', 'Fortek Acotec', 'AkzoNobel']
 };
 
@@ -130,13 +130,13 @@ export const MATERIAL_COLUMNS = [
   { key: 'soPhieu', label: 'Số Phiếu YC', type: 'hidden', w: 250 },
   { key: 'bbnt', label: 'BBNT', type: 'hidden', w: 250 },
   { key: 'checklist', label: 'Checklist', type: 'hidden', w: 250 },
-  { key: 'khoi', label: 'Khối', type: 'hidden', list: 'khoi', optValue: 'code', w: 70 },
+  { key: 'khoi', label: 'Khối', type: 'select', list: 'khoi', optValue: 'code', w: 70 },
   { key: 'tang', label: 'Tầng', type: 'hidden', list: 'tang', optValue: 'code', w: 70 },
   { key: 'boMon', label: 'Bộ môn', type: 'hidden', list: 'boMon', optValue: 'code', w: 70 },
-  { key: 'tenVatLieu', label: 'Tên vật liệu', type: 'hidden', list: 'vatLieu', optValue: 'name', w: 160 },
+  { key: 'tenVatLieu', label: 'Tên vật liệu', type: 'select', list: 'vatLieu', optValue: 'name', w: 130 },
   { key: 'maVatLieu', label: 'Mã vật liệu', type: 'hidden', w: 70 },
   { key: 'soBB', label: 'Số BB cho từng vật liệu', type: 'hidden', w: 70 },
-  { key: 'dot', label: 'Đợt', type: 'hidden', w: 50 },
+  { key: 'dot', label: 'Đợt', type: 'computed', w: 50 },
   { key: 'kichThuocSoLuong', label: 'Kích thước - Số lượng', type: 'textarea', w: 380 },
   { key: 'nhaCungCap', label: 'Nhà cung cấp', type: 'hidden', list: 'nhaCungCap', free: true, w: 120 },
   { key: 'ngayGiaoHang', label: 'Ngày giao hàng', type: 'date', w: 120 },
@@ -231,7 +231,7 @@ export const computeRows = (kind, rows, lists, settings) => {
       const has = !!r.tenCongViec;
       const prev = out.slice(0, i);
       const soBB = has ? prev.filter((p) => p.maCongTac === ma && p.khoi === r.khoi && p.tang === r.tang && p.boMon === r.boMon).length + 1 : '';
-      const code = (t) => (has ? `${prefix}-${r.khoi || ''}-${pad(r.tang, 2)}-${t}-${r.boMon || ''}-${pad(ma, 2)}${String(soBB).padStart(2, '0')}` : '');
+      const code = (t) => (has ? `${prefix}-${String(r.khoi || '').split(',').map((s) => s.trim()).filter(Boolean).join('+')}-${pad(r.tang, 2)}-${t}-${r.boMon || ''}-${pad(ma, 2)}${String(soBB).padStart(2, '0')}` : '');
       out.push({
         ...r,
         stt: String(i + 1).padStart(4, '0'),
@@ -354,8 +354,10 @@ export const FORM_TABS = {
   quality: [
     { id: 'pyc', label: '1. PYC' },
     { id: 'bbnt', label: '2. BBNT' },
-    { id: 'mastic', label: '3. Lớp mastic sơn nước' },
+    { id: 'mastic1', label: '3a. Mastic lớp 1' },
+    { id: 'mastic2', label: '3b. Mastic lớp 2' },
     { id: 'sonLot', label: '4. Sơn lót' },
-    { id: 'sonPhu', label: '5. Sơn phủ' }
+    { id: 'sonPhu1', label: '5a. Sơn phủ lớp 1' },
+    { id: 'sonPhu2', label: '5b. Sơn phủ lớp 2' }
   ]
 };

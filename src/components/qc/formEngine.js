@@ -2,7 +2,8 @@
 // và định dạng ngày theo định dạng số của từng ô (vd. "TP. Hồ Chí Minh, ngày dd tháng mm năm yyyy").
 import LAYOUTS from './formLayouts.json';
 
-export const getLayout = (kind, formId) => LAYOUTS[`${kind}/${formId}`] || null;
+// mastic1/mastic2, sonPhu1/sonPhu2 dùng chung mẫu của Sheet, chỉ khác số lớp
+export const getLayout = (kind, formId) => LAYOUTS[`${kind}/${String(formId).replace(/[12]$/, '')}`] || null;
 
 const BY_SHEET = Object.fromEntries(Object.values(LAYOUTS).map((l) => [l.sheet, l]));
 const CELL_MAPS = new Map();
@@ -299,6 +300,8 @@ function makeProvider(kind, row, sttNum) {
   };
 }
 
+export const layerText = (text, lop) => String(text).normalize('NFC').replace(/(l[ớo]p\s*)\d(?:\s*(?:[-–,&+]|và)\s*\d)*/i, `$1${lop}`);
+
 /**
  * Tính giá trị mọi ô của phiếu cho một dòng dữ liệu.
  * Trả về { layout, values } với values["r,c"] là giá trị ô (chữ / số / null).
@@ -306,6 +309,9 @@ function makeProvider(kind, row, sttNum) {
 export function evaluateForm(kind, formId, row) {
   const layout = getLayout(kind, formId);
   if (!layout) return null;
+  // Biên bản theo lớp: hạng mục chỉ ghi lớp đó ("Bả bột lớp 1-2 tường" → "Bả bột lớp 1 tường")
+  const lop = (String(formId).match(/[12]$/) || [])[0];
+  if (lop && row.cauKien) row = { ...row, cauKien: layerText(row.cauKien, lop) };
   const sttNum = parseInt(row.stt, 10) || 1;
   const ctx = {
     provider: { [kind === 'material' ? 'Đầu vào Vật liệu' : 'Đầu vào']: makeProvider(kind, row, sttNum) },
@@ -318,5 +324,11 @@ export function evaluateForm(kind, formId, row) {
     if (e.b !== undefined) return;
     if (e.f !== undefined || e.v !== undefined || e.d !== undefined) values[`${e.r},${e.c}`] = cellValue(ctx, layout.sheet, e.c, e.r);
   });
+  // ghi rõ lớp trên tiêu đề để phân biệt hai biên bản
+  if (lop) {
+    Object.keys(values).forEach((k) => {
+      if (/^\s*THI CÔNG (LỚP MASTIC|SƠN PHỦ)/.test(String(values[k]))) values[k] = `${String(values[k]).trim()} - LỚP ${lop}`;
+    });
+  }
   return { layout, values };
 }
