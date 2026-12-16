@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 
 export default function UsersPage() {
-  const { users, deleteUser, toggleUserLock, updateUser } = useStore();
+  const { users, deleteUser, toggleUserLock, updateUser, setUserQcAccess } = useStore();
   const [activeTab, setActiveTab] = useState('list'); // 'list' | 'history'
   const [searchTerm, setSearchTerm] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -127,6 +127,7 @@ export default function UsersPage() {
                     <th>Số ĐT</th>
                     <th>Chức vụ (Role)</th>
                     <th className="text-center">Xem IPC Thực</th>
+                    <th className="text-center">Xem hồ sơ QC</th>
                     <th className="text-right">Thao tác</th>
                   </tr>
                 </thead>
@@ -148,6 +149,17 @@ export default function UsersPage() {
                           className={`p-1.5 rounded-lg transition ${user.allowViewIpcThuc ? 'text-emerald-600 bg-emerald-50 hover:bg-emerald-100' : 'text-gray-400 bg-gray-50 hover:bg-gray-100'}`}
                         >
                           {user.allowViewIpcThuc ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                        </button>
+                      </td>
+                      <td className="text-center">
+                        <button
+                          type="button"
+                          aria-label={`${user.allowViewQc ? 'Hủy' : 'Cấp'} quyền xem hồ sơ QC Vật liệu và Chất lượng cho ${user.name}`}
+                          title={user.allowViewQc ? 'Hủy quyền xem hồ sơ QC Vật liệu và Chất lượng' : 'Cấp quyền xem hồ sơ QC Vật liệu và Chất lượng'}
+                          onClick={() => setUserQcAccess(user.id, !user.allowViewQc)}
+                          className={`p-1.5 rounded-lg transition ${user.allowViewQc ? 'text-emerald-600 bg-emerald-50 hover:bg-emerald-100' : 'text-gray-400 bg-gray-50 hover:bg-gray-100'}`}
+                        >
+                          {user.allowViewQc ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
                         </button>
                       </td>
                       <td className="text-right">

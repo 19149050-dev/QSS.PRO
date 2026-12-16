@@ -27,7 +27,12 @@ import ApprovalView from '@/components/Views/ApprovalView';
 import QcRecordsView from '@/components/Views/QcRecordsView';
 
 export default function RootRouter() {
-  const { activeTab } = useStore();
+  const { activeTab, currentUser } = useStore();
+
+  if ((activeTab === 'qc-material' || activeTab === 'qc-quality') &&
+      !['ADMIN', 'GIÁM ĐỐC'].includes(currentUser?.role) && !currentUser?.allowViewQc) {
+    return <DashboardView />;
+  }
 
   switch (activeTab) {
     case 'dashboard':

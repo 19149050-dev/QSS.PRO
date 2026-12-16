@@ -722,6 +722,33 @@ inHouseSheets: {},
           console.error("Failed to update user in Supabase:", error);
         }
       },
+      setUserQcAccess: async (id, allowed) => {
+        const user = get().users.find(u => u.id === id);
+        if (!user) return;
+        const projectName = '__QSS_USER_PERMISSIONS__';
+        const { data: saved, error: readError } = await supabase.from('qc_sheets')
+          .select('data').eq('project_name', projectName).eq('kind', 'settings').maybeSingle();
+        if (readError) {
+          console.error('Không đọc được quyền QC:', readError);
+          get().openGlobalAlert('Không thể cập nhật quyền xem hồ sơ QC.', 'Lỗi');
+          return;
+        }
+        const access = { ...(saved?.data?.qcAccess || {}), [user.username]: allowed };
+        const { error } = await supabase.from('qc_sheets').upsert({
+          project_name: projectName, kind: 'settings',
+          data: { ...(saved?.data || {}), qcAccess: access }, updated_at: new Date().toISOString()
+        }, { onConflict: 'project_name,kind' });
+        if (error) {
+          console.error('Không lưu được quyền QC:', error);
+          get().openGlobalAlert('Không thể cập nhật quyền xem hồ sơ QC.', 'Lỗi');
+          return;
+        }
+        set(state => ({
+          users: state.users.map(u => u.id === id ? { ...u, allowViewQc: allowed } : u),
+          currentUser: state.currentUser?.username === user.username
+            ? { ...state.currentUser, allowViewQc: allowed } : state.currentUser
+        }));
+      },
       deleteUser: async (id) => {
         const userState = get().users.find(u => u.id === id);
         set((state) => ({
@@ -2374,7 +2401,12 @@ inHouseSheets: {},
         set({ isLoading: true });
         try {
           // Fetch Users
-          const { data: usersData, error: usersError } = await supabase.from('users').select('*');
+          const [{ data: usersData, error: usersError }, { data: qcPermissionRow, error: qcPermissionError }] = await Promise.all([
+            supabase.from('users').select('*'),
+            supabase.from('qc_sheets').select('data').eq('project_name', '__QSS_USER_PERMISSIONS__').eq('kind', 'settings').maybeSingle()
+          ]);
+          if (qcPermissionError) console.error('Không tải được quyền QC:', qcPermissionError);
+          const qcAccess = qcPermissionRow?.data?.qcAccess || {};
           if (!usersError && usersData && usersData.length > 0) {
             const currentUsers = get().users;
             const mappedUsers = usersData.map(u => {
@@ -2391,6 +2423,8 @@ inHouseSheets: {},
                 ipHistory: u.ip_login ? [u.ip_login] : [],
                 signature: u.signature_url,
                 allowViewFinancials: u.allow_view_financials,
+                allowViewIpcThuc: u.allow_view_ipc_thuc || false,
+                allowViewQc: qcAccess[u.username] === true,
                 password: u.password || (localUser ? localUser.password : undefined)
               };
             });
@@ -2401,7 +2435,12 @@ inHouseSheets: {},
             if (adminUser && !mergedUsers.find(mu => mu.username === '@admin')) {
               mergedUsers.push(adminUser);
             }
-            set({ users: mergedUsers });
+            set(state => ({
+              users: mergedUsers,
+              currentUser: state.currentUser
+                ? { ...state.currentUser, allowViewQc: qcAccess[state.currentUser.username] === true }
+                : null
+            }));
           } else if (!usersError && usersData && usersData.length === 0) {
             // Table is empty, auto-seed with initialUsers!
             const usersToInsert = initialUsers.map(u => ({
