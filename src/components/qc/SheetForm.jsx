@@ -11,11 +11,10 @@ const A4_H_IN = 11.693; // 297mm
 const IMG_INSET = 2; // logo thụt vào 2px để nền ảnh không che đường viền của ô (nhất là khi thu nhỏ để in)
 const pageClass = (id) => `qcf-pg-${String(id).replace('/', '-')}`;
 
-// Lề in riêng của từng phiếu (đặt theo Sheet gốc)
+// Trang in không có lề trình duyệt để ẩn header/footer; lề Sheet được giữ bằng padding của phiếu.
 const PAGE_CSS = [...Object.values(LAYOUTS), ...Object.values(SUNSET_LAYOUTS)].map((l) => {
-  const m = l.page.margins;
   const id = String(l.id).replace('/', '-');
-  return `.qcf-pg-${id}{page:qcp-${id}}@page qcp-${id}{size:A4 portrait;margin:${m.t}in ${m.r}in ${m.b}in ${m.l}in}`;
+  return `.qcf-pg-${id}{page:qcp-${id}}@page qcp-${id}{size:A4 portrait;margin:0}`;
 }).join('');
 
 export const QC_FORM_CSS = `
@@ -29,7 +28,7 @@ export const QC_FORM_CSS = `
 .qcf-cb.on{cursor:pointer}
 .qcf-cb.act{cursor:pointer}
 .qcf-cb.act:hover{background:#e0e7ff}
-@media print{.qcf-cb.act:hover{background:#fff}.qcf-page{padding:0!important;min-height:0!important;width:auto!important}.qcf-sheet tr{break-inside:avoid;page-break-inside:avoid}}
+@media print{.qcf-cb.act:hover{background:#fff}.qcf-page{min-height:0!important;width:auto!important}.qcf-sheet tr{break-inside:avoid;page-break-inside:avoid}}
 ${PAGE_CSS}`;
 
 const BORDER = {
@@ -67,6 +66,7 @@ function cellCss(st = {}, isNumberLike) {
   css.textAlign = h === 'center' || h === 'centerContinuous' ? 'center' : h === 'right' ? 'right' : h === 'justify' ? 'justify' : h === 'left' ? 'left' : (isNumberLike ? 'right' : 'left');
   css.verticalAlign = st.v === 'center' ? 'middle' : st.v === 'top' ? 'top' : 'bottom';
   css.whiteSpace = st.w ? 'pre-wrap' : 'pre';
+  if (st.pt) css.paddingTop = st.pt;
   if (st.ind) css.paddingLeft = `${2 + st.ind * 10}px`;
   [['bl', 'borderLeft'], ['br', 'borderRight'], ['bt', 'borderTop'], ['bb', 'borderBottom']].forEach(([k, prop]) => {
     if (st[k]) css[prop] = `${BORDER[st[k][0]] || '1px solid'} ${st[k][1]}`;
@@ -74,7 +74,7 @@ function cellCss(st = {}, isNumberLike) {
   return css;
 }
 
-export default function SheetForm({ layout, values, checks = {}, onToggle = null, keyPrefix = null }) {
+export default function SheetForm({ layout, values, checks = {}, onToggle = null, keyPrefix = null, wrapPage = null }) {
   if (!layout) return null;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const tableW = layout.cols.reduce((a, b) => a + b, 0);
@@ -92,14 +92,17 @@ export default function SheetForm({ layout, values, checks = {}, onToggle = null
   const m = pg.margins || { l: 0.7, r: 0.7, t: 0.75, b: 0.75 };
   const printableW = (A4_W_IN - m.l - m.r) * PX_PER_IN;
   const printableH = (A4_H_IN - m.t - m.b) * PX_PER_IN;
-  const tableH = layout.rows.reduce((a, b) => a + b, 0);
-  const fitOnePageTall = pg.fitToHeight !== 0; // fitToHeight = 0 nghĩa là không ép vừa chiều cao
+  // NTXD in nhiều tờ: chiều cao cần vừa giấy là của tờ cao nhất, không phải tổng các tờ (tính tổng làm chữ bị thu nhỏ).
+  const fitStarts = layout.id === 'sunset-bbnt' ? [0, ...(layout.pageBreakBefore || [])] : [0];
+  const tableH = Math.max(...fitStarts.map((start, p) => layout.rows.slice(start, fitStarts[p + 1]).reduce((a, b) => a + b, 0)));
+  const fitOnePageTall = layout.id === 'sunset-bbnt' || pg.fitToHeight !== 0;
   // Hệ số an toàn: dòng có chữ dài tự xuống dòng nên thực tế cao hơn chiều cao khai báo; chừa thêm chút để không tràn sang trang sau
-  const SAFE_H = 0.94;
-  const zoom = Math.min(1, printableW / tableW, fitOnePageTall ? (printableH * SAFE_H) / tableH : Infinity);
+  const SAFE_H = pg.fontScale ? 0.975 : 0.94;
+  // fontScale: phiếu giữ cỡ chữ gần đúng file gốc, bề ngang vừa giấy bằng cách co cột thay vì thu nhỏ cả trang.
+  const zoom = Math.min(1, pg.fontScale || printableW / tableW, fitOnePageTall ? (printableH * SAFE_H) / tableH : Infinity);
 
   // Phiếu cao bị giới hạn chiều cao nên còn dư chiều ngang: giãn các cột ra hai bên (tối đa 1,3 lần) cho kín khổ giấy
-  const kx = zoom < 1 ? Math.max(1, Math.min(1.3, printableW / (tableW * zoom))) : 1;
+  const kx = pg.fontScale ? printableW / (tableW * zoom) : zoom < 1 ? Math.max(1, Math.min(1.3, printableW / (tableW * zoom))) : 1;
   const cols = layout.cols.map((w) => w * kx);
   const tableWx = tableW * kx;
   const colX = [0];
@@ -150,12 +153,18 @@ export default function SheetForm({ layout, values, checks = {}, onToggle = null
       if (borderedArea && endCol === layout.cols.length - 1) {
         props.style.borderRight = '1px solid #000';
       }
+      if (/^sunset-(?:mastic1|sonLot)$/.test(layout.id) && borderedArea && c === 0) {
+        props.style.borderLeft = '1px solid #000';
+      }
       if (!borderedArea && /^sunset-/.test(layout.id) && endCol === layout.cols.length - 1) {
         props.style.borderRight = 'none';
       }
       if (/^sunset-(?:mastic1|sonLot)$/.test(layout.id) && r === 32 && c === 0) {
         props.style.verticalAlign = 'middle';
         props.style.textAlign = 'center';
+        props.style.borderBottom = '1px solid #000';
+      }
+      if (/^sunset-(?:mastic1|sonLot)$/.test(layout.id) && r === 35 && borderedArea) {
         props.style.borderBottom = '1px solid #000';
       }
       if (/^sunset-(?:mastic1|sonLot)$/.test(layout.id) && r === layout.rows.length - 1) {
@@ -167,10 +176,16 @@ export default function SheetForm({ layout, values, checks = {}, onToggle = null
     rows.push(<tr key={r} style={{ height: layout.rows[r] }}>{tds}</tr>);
   }
 
-  return (
+  // Mỗi đoạn dòng giữa hai điểm ngắt trang là một tờ giấy riêng (cả khi xem lẫn khi in)
+  const starts = [0, ...(layout.pageBreakBefore || [])];
+  const pages = starts.map((start, p) => {
+    const end = starts[p + 1] ?? layout.rows.length;
+    return (
     <div
+      key={p}
       className={`qcf-page ${pageClass(layout.id)}`}
       style={{
+        ...(p > 0 ? { breakBefore: 'page', pageBreakBefore: 'always' } : {}),
         width: `${A4_W_IN}in`,
         minHeight: `${A4_H_IN}in`,
         display: 'flex',
@@ -185,18 +200,22 @@ export default function SheetForm({ layout, values, checks = {}, onToggle = null
         <div className="qcf-wrap" style={{ width: tableWx }}>
           <table className="qcf-sheet" style={{ width: tableWx }}>
             <colgroup>{cols.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
-            <tbody>{rows}</tbody>
+            <tbody>{rows.slice(start, end)}</tbody>
           </table>
           {layout.images.map((im, i) => {
+            if (im.row < start || im.row >= end) return null;
             // Trong Sheet logo là ảnh trong ô: ảnh vừa khít cả ô gộp (giữ tỉ lệ, căn giữa). Không có ô gộp thì dùng kích thước gốc.
             const sp = spans.get(`${im.row},${im.col}`);
             const box = sp
-              ? { left: colX[im.col] + IMG_INSET, top: rowY[im.row] + IMG_INSET, width: colX[im.col + sp[1]] - colX[im.col] - 2 * IMG_INSET, height: rowY[im.row + sp[0]] - rowY[im.row] - 2 * IMG_INSET, objectFit: 'contain' }
-              : { left: colX[im.col] + im.dx, top: rowY[im.row] + im.dy, width: im.w, height: im.h };
+              ? { left: colX[im.col] + IMG_INSET, top: rowY[im.row] - rowY[start] + IMG_INSET, width: colX[im.col + sp[1]] - colX[im.col] - 2 * IMG_INSET, height: rowY[im.row + sp[0]] - rowY[im.row] - 2 * IMG_INSET, objectFit: 'contain' }
+              : { left: colX[im.col] + im.dx, top: rowY[im.row] - rowY[start] + im.dy, width: im.w, height: im.h };
             return <img key={i} className="qcf-img" alt="" src={`${origin}/qc-logos/${im.img}.png`} style={box} />;
           })}
         </div>
       </div>
     </div>
-  );
+    );
+  });
+
+  return <>{wrapPage ? pages.map((page, p) => wrapPage(page, p)) : pages}</>;
 }

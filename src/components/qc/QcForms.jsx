@@ -10,13 +10,24 @@ import { evaluateForm } from './formEngine';
 
 export { QC_FORM_CSS };
 
-export default function QcForm({ sunset, settings, kind, formId, row, interactive, onChecksChange }) {
+function formView({ sunset, settings, kind, formId, row }) {
   if (!row) return null;
   const excelView = sunset && sunsetExcelForm(formId, row, settings);
   let view = excelView || evaluateForm(kind, formId, row);
+  if (view && sunset && !excelView) view = sunsetForm(view,settings);
+  return view;
+}
+
+// Số trang giấy của một phiếu (theo các điểm ngắt trang trong bố cục)
+export function formPageCount(props) {
+  const view = formView(props);
+  return view ? 1 + (view.layout.pageBreakBefore?.length || 0) : 0;
+}
+
+export default function QcForm({ sunset, settings, kind, formId, row, interactive, onChecksChange, wrapPage }) {
+  const view = formView({ sunset, settings, kind, formId, row });
   if (!view) return null;
-  if (sunset && !excelView) view = sunsetForm(view,settings);
   const checks = row.checks || {};
   const onToggle = interactive && onChecksChange ? (addrKey, val) => onChecksChange({ ...checks, [addrKey]: val }) : null;
-  return <SheetForm layout={view.layout} values={view.values} checks={checks} onToggle={onToggle} keyPrefix={sunset ? `sunset-${formId}` : /2$/.test(formId) ? `${view.layout.id}#2` : view.layout.id} />;
+  return <SheetForm layout={view.layout} values={view.values} checks={checks} onToggle={onToggle} wrapPage={wrapPage} keyPrefix={sunset ? `sunset-${formId}` : /2$/.test(formId) ? `${view.layout.id}#2` : view.layout.id} />;
 }

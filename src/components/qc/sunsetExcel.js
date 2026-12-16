@@ -155,5 +155,57 @@ export function sunsetExcelForm(id, row, settings) {
     });
     return {layout:{...layout,styles,cells},values};
   }
+  if (id==='bbnt') return finishBbnt(layout, values);
   return {layout, values};
+}
+
+// Tên dự án ở góc trái chia 2 hàng cân nhau, nằm ngay dưới "Ban quản lí".
+function twoLines(text) {
+  const t = String(text || '').trim();
+  if (t.length < 30 || t.includes('\n')) return t;
+  let best = -1, bestLen = Infinity;
+  for (let i = t.indexOf(' '); i !== -1; i = t.indexOf(' ', i + 1)) {
+    const len = Math.max(i, t.length - i - 1);
+    if (len < bestLen) { bestLen = len; best = i; }
+  }
+  return best < 0 ? t : t.slice(0, best) + '\n' + t.slice(best + 1);
+}
+
+// Mục "c. Các ý kiến khác" bắt đầu trang sau, có 2 dòng chấm để viết tay.
+function finishBbnt(layout, values) {
+  const cStart = layout.cells.find(cell => cell.addr === 'E80').r;
+  const line = layout.cells.find(cell => cell.addr === 'D81').r;
+  const shift = r => (r > line ? r + 1 : r);
+  const styles = layout.styles.slice();
+  const cells = [];
+  for (const cell of layout.cells) {
+    let s = cell.s;
+    if (cell.addr === 'C44') s = styles.push({...styles[s], v:'top', pt:27, w:true}) - 1;
+    cells.push({...cell, s, r:shift(cell.r)});
+    if (cell.r === line) cells.push({r:line + 1, c:cell.c, s, addr:`extra-${cell.addr}`});
+  }
+  // Ô tên dự án rộng bằng ô "Ban quản lí" để cùng tâm; phần còn lại của dòng vẫn giữ nét gạch dưới.
+  const head = layout.cells.find(cell => cell.addr === 'C43');
+  const headEnd = 10; // rộng bằng dòng tên công ty ở cỡ chữ 12
+  const nameCell = layout.cells.find(cell => cell.addr === 'C44');
+  const nameEnd = layout.merges.find(([r0, c0]) => r0 === nameCell.r && c0 === nameCell.c)?.[3] ?? headEnd;
+  const under = styles.push({bb:styles[nameCell.s].bb}) - 1;
+  for (let c = headEnd + 1; c <= nameEnd; c++) {
+    const at = cells.findIndex(cell => cell.r === nameCell.r && cell.c === c);
+    const filler = {r:nameCell.r, c, s:under, addr:`name-line-${c}`};
+    if (at < 0) cells.push(filler); else cells[at] = filler;
+  }
+  const merges = layout.merges.map(([r0, c0, r1, c1]) => [shift(r0), c0, shift(r1), c0 === 0 && (r0 === nameCell.r || r0 === head.r) ? headEnd : c1]);
+  const rows = layout.rows.slice();
+  rows[line] = Math.max(30, rows[line]);
+  rows.splice(line + 1, 0, rows[line]);
+  const shifted = {};
+  for (const [key, value] of Object.entries(values)) {
+    const [r, c] = key.split(',').map(Number);
+    shifted[`${shift(r)},${c}`] = value;
+  }
+  const name = layout.cells.find(cell => cell.addr === 'C44');
+  const nameKey = `${shift(name.r)},${name.c}`;
+  if (shifted[nameKey]) shifted[nameKey] = twoLines(shifted[nameKey]);
+  return {layout:{...layout, styles, cells, merges, rows, pageBreakBefore:[cStart], page:{...layout.page, fontScale:0.965, margins:{...layout.page.margins, l:0.5, r:0.25}}}, values:shifted};
 }

@@ -19,7 +19,7 @@ import SunsetRecords from '@/components/qc/SunsetRecords';
 import { SUNSET, sunsetSettings, sunsetLists, sunsetFields, sunsetLabel } from '@/components/qc/sunset';
 import ScopeWorkspace from '@/components/qc/ScopeWorkspace';
 import { defaultScope, recordScopeMode, scopeKey } from '@/components/qc/scopeGeometry';
-import QcForm, { QC_FORM_CSS } from '@/components/qc/QcForms';
+import QcForm, { QC_FORM_CSS, formPageCount } from '@/components/qc/QcForms';
 import { planFilesFor, planPages, planOverlayHtml, planPrintHtml, zonesSvg, PLAN_PRINT_CSS } from '@/components/qc/floorPlans';
 
 const TABLE = 'qc_sheets';
@@ -982,7 +982,7 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
                 {!isHsqc && (
                   <button type="button" disabled={!currentFormRow || !formIdsFor(currentFormRow).includes(tab)} onClick={() => printForms([currentFormRow], [tab], currentFormLabel)} title="In riêng phiếu đang xem" className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"><Printer className="w-4 h-4" />In phiếu này</button>
                 )}
-                <button type="button" disabled={!currentFormRow} onClick={() => printForms([currentFormRow], formIdsFor(currentFormRow), 'Bộ phiếu', true)} title="In bộ phiếu của dòng đang xem theo nội dung công việc" className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"><Printer className="w-4 h-4" />In bộ phiếu này ({formIdsFor(currentFormRow).length} phiếu)</button>
+                <button type="button" disabled={!currentFormRow} onClick={() => printForms([currentFormRow], formIdsFor(currentFormRow), 'Bộ phiếu', true)} title="In bộ phiếu của dòng đang xem theo nội dung công việc" className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"><Printer className="w-4 h-4" />In bộ phiếu này ({sunset ? `${formIdsFor(currentFormRow).reduce((n, id) => n + formPageCount({ sunset, settings, kind, formId: id, row: currentFormRow }), 0)} trang` : `${formIdsFor(currentFormRow).length} phiếu`})</button>
                 <select value={batchSelected} onChange={(e) => setBatchPick(e.target.value)} disabled={!batchOptions.length} className="px-3 py-2 border border-indigo-300 rounded-xl text-sm font-semibold text-indigo-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 disabled:opacity-50" title={`Chọn ${batchName} cần in`}>
                   {!batchOptions.length && <option value="">Chưa có {batchName}</option>}
                   {batchOptions.map((o) => <option key={o} value={o}>{batchLabel(o)}</option>)}
@@ -996,12 +996,27 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
                   <div className="flex flex-col items-center gap-6">
                     {formTabs.filter((f) => formIdsFor(currentFormRow).includes(f.id)).map((f, i, arr) => (
                       <React.Fragment key={f.id}>
-                        <div>
-                          <div className="mb-1.5 text-xs font-bold text-slate-500">Phiếu {i + 1}/{arr.length} — {f.label}</div>
-                          <div className="shadow-lg w-fit border border-slate-200">
-                            <QcForm sunset={sunset} kind={kind} formId={f.id} row={currentFormRow} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(currentFormRow.id, c)} />
+                        {sunset ? (
+                          <QcForm sunset kind={kind} formId={f.id} row={currentFormRow} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(currentFormRow.id, c)}
+                            wrapPage={(page, p) => {
+                              const count = (x) => formPageCount({ sunset, settings, kind, formId: x.id, row: currentFormRow });
+                              const before = arr.slice(0, i).reduce((n, x) => n + count(x), 0);
+                              const total = arr.reduce((n, x) => n + count(x), 0);
+                              return (
+                                <div key={p}>
+                                  <div className="mb-1.5 text-xs font-bold text-slate-500">Trang {before + p + 1}/{total} — {f.label}</div>
+                                  <div className="shadow-lg w-fit border border-slate-200">{page}</div>
+                                </div>
+                              );
+                            }} />
+                        ) : (
+                          <div>
+                            <div className="mb-1.5 text-xs font-bold text-slate-500">Phiếu {i + 1}/{arr.length} — {f.label}</div>
+                            <div className="shadow-lg w-fit border border-slate-200">
+                              <QcForm sunset={sunset} kind={kind} formId={f.id} row={currentFormRow} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(currentFormRow.id, c)} />
+                            </div>
                           </div>
-                        </div>
+                        )}
                         {kind === 'quality' && !sunset && isLayerForm(f.id) && filesForRow(currentFormRow).map((pf) => <PlanPages key={`${f.id}-${pf.path}`} file={pf} info={planInfo(currentFormRow, f.id)} />)}
                       </React.Fragment>
                     ))}
