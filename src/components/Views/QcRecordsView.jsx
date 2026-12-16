@@ -16,7 +16,7 @@ import {
   mergeLists, computeRows, newRow, fmtDMY
 } from '@/components/qc/qcConfig';
 import QcForm, { QC_FORM_CSS } from '@/components/qc/QcForms';
-import { planFilesFor, planPages, PLAN_PRINT_CSS } from '@/components/qc/floorPlans';
+import { planFilesFor, planPages, planOverlayHtml, planPrintHtml, zonesSvg, PLAN_PRINT_CSS } from '@/components/qc/floorPlans';
 
 const TABLE = 'qc_sheets';
 
@@ -252,7 +252,130 @@ const rowHasData = (r) => Object.keys(r).some((k) => {
 const isHsqcTabId = (t) => t === 'hsqc';
 
 // Các trang của một file mặt bằng (hiện trong tab HSQC, sau các phiếu)
-function PlanPages({ file }) {
+// Ô ngày luôn hiện dd/mm/yyyy (ô type="date" của trình duyệt hiện theo ngôn ngữ máy nên thành mm/dd/yyyy)
+const isoToVn = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
+function DateCell({ value, onChange, className }) {
+  const [text, setText] = useState(isoToVn(value));
+  const pick = useRef(null);
+  useEffect(() => { setText(isoToVn(value)); }, [value]);
+  const commit = () => {
+    const t = text.trim();
+    if (!t) { if (value) onChange(''); return; }
+    const m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/.exec(t);
+    const d = m && new Date(+m[3], +m[2] - 1, +m[1]);
+    if (m && d.getFullYear() === +m[3] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[1]) {
+      const iso = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      if (iso !== value) onChange(iso);
+      setText(isoToVn(iso));
+    } else setText(isoToVn(value)); // gõ sai thì trả về ngày cũ
+  };
+  return (
+    <div className="relative">
+      <input type="text" inputMode="numeric" placeholder="dd/mm/yyyy" className={`${className} pr-6`} value={text}
+        onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+      <input ref={pick} type="date" tabIndex={-1} className="absolute right-0 top-0 h-full w-6 opacity-0 cursor-pointer" value={value || ''} onChange={(e) => onChange(e.target.value)} />
+      <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">📅</span>
+    </div>
+  );
+}
+
+// Nút "Phiếu": gộp các tab PYC / BBNT / mastic / sơn... thành một menu, bấm mới xổ ra
+function FormsMenu({ items, tab, onPick }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const btn = useRef(null);
+  const current = items.find((f) => f.id === tab);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = () => setOpen(false);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
+  }, [open]);
+  const toggle = () => {
+    if (!open && btn.current) { const r = btn.current.getBoundingClientRect(); setPos({ left: r.left, top: r.bottom + 2 }); }
+    setOpen((v) => !v);
+  };
+  return (
+    <>
+      <button ref={btn} type="button" onClick={toggle}
+        className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold rounded-t-lg border border-b-0 whitespace-nowrap transition ${current ? 'bg-white text-indigo-700 border-slate-200 -mb-px' : 'bg-transparent text-slate-500 border-transparent hover:text-slate-700 hover:bg-slate-100'}`}>
+        <FileText className="w-4 h-4" />{current ? current.label : 'Phiếu'}<ChevronRight className={`w-3.5 h-3.5 transition ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {open && createPortal(
+        <>
+          <div className="fixed inset-0 z-[60]" onClick={() => setOpen(false)} />
+          <div className="fixed z-[61] min-w-[200px] rounded-xl border border-slate-200 bg-white py-1 shadow-xl" style={{ left: pos.left, top: pos.top }}>
+            {items.map((f) => (
+              <button key={f.id} type="button" onClick={() => { onPick(f.id); setOpen(false); }}
+                className={`flex w-full items-center gap-2 px-3.5 py-2 text-left text-sm font-semibold hover:bg-slate-50 ${tab === f.id ? 'text-indigo-700 bg-indigo-50' : 'text-slate-600'}`}>
+                <FileText className="w-4 h-4" />{f.label}
+              </button>
+            ))}
+          </div>
+        </>,
+        document.body
+      )}
+    </>
+  );
+}
+
+// Khoanh phạm vi trên mặt bằng: bấm các điểm để tạo vùng, mỗi mặt bằng khoanh riêng cho tường và trần
+function ZoneEditor({ plan, onSave, onClose }) {
+  const file = (plan.files || [])[0];
+  const [pg, setPg] = useState(null);
+  const [err, setErr] = useState('');
+  const [loai, setLoai] = useState('tuong');
+  const [zones, setZones] = useState({ tuong: [], tran: [], ...(plan.zones || {}) });
+  const [cur, setCur] = useState([]);
+  useEffect(() => {
+    if (!file) { setErr('Mục này chưa có file mặt bằng.'); return; }
+    planPages(file).then((p) => setPg(p[0])).catch((e) => setErr(e.message || 'Không mở được mặt bằng'));
+  }, [file]);
+  const click = (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setCur((c) => [...c, [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]]);
+  };
+  const finish = () => { if (cur.length > 2) { setZones((z) => ({ ...z, [loai]: [...(z[loai] || []), cur] })); setCur([]); } };
+  const label = loai === 'tuong' ? 'Tường' : 'Trần';
+  const btn = 'px-3 py-1.5 rounded-lg text-sm font-semibold border';
+  return createPortal(
+    <div className="fixed inset-0 z-[70] bg-black/60 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[1500px] max-h-full flex flex-col">
+        <div className="flex flex-wrap items-center gap-2 p-3 border-b border-slate-200">
+          <b className="text-slate-800 mr-2">Khoanh phạm vi — {plan.khoi || 'Mọi khối'}</b>
+          {[['tuong', 'Tường'], ['tran', 'Trần']].map(([k, t]) => (
+            <button key={k} type="button" onClick={() => { setLoai(k); setCur([]); }} className={`${btn} ${loai === k ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}`}>{t} ({(zones[k] || []).length} vùng)</button>
+          ))}
+          <span className="text-xs text-slate-500 ml-2">Bấm các điểm quanh vùng cần tô, rồi bấm "Xong vùng".</span>
+          <div className="ml-auto flex flex-wrap gap-2">
+            <button type="button" onClick={() => setCur((c) => c.slice(0, -1))} disabled={!cur.length} className={`${btn} bg-white text-slate-600 border-slate-200 disabled:opacity-40`}>Bỏ điểm cuối</button>
+            <button type="button" onClick={finish} disabled={cur.length < 3} className={`${btn} bg-emerald-600 text-white border-emerald-600 disabled:opacity-40`}>Xong vùng</button>
+            <button type="button" onClick={() => setZones((z) => ({ ...z, [loai]: (z[loai] || []).slice(0, -1) }))} disabled={!(zones[loai] || []).length} className={`${btn} bg-white text-slate-600 border-slate-200 disabled:opacity-40`}>Xóa vùng cuối</button>
+            <button type="button" onClick={() => { setZones((z) => ({ ...z, [loai]: [] })); setCur([]); }} className={`${btn} bg-white text-red-600 border-red-200`}>Xóa hết {label.toLowerCase()}</button>
+            <button type="button" onClick={() => { onSave(zones); onClose(); }} className={`${btn} bg-indigo-600 text-white border-indigo-600`}>Lưu</button>
+            <button type="button" onClick={onClose} className={`${btn} bg-white text-slate-600 border-slate-200`}>Đóng</button>
+          </div>
+        </div>
+        <div className="overflow-auto p-3 bg-slate-100">
+          {err ? <div className="text-red-600 text-sm">{err}</div> : !pg ? <Loader2 className="w-6 h-6 animate-spin text-slate-400" /> : (
+            <div className="qcf-pw bg-white mx-auto cursor-crosshair select-none" style={{ width: 1300, maxWidth: '100%', aspectRatio: `${pg.W} / ${pg.H}` }} onClick={click}>
+              <img src={pg.src} alt="" draggable={false} />
+              <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: zonesSvg(pg, zones[loai]) }} />
+              <svg className="qcf-zone" viewBox="0 0 1000 1000" preserveAspectRatio="none" style={{ pointerEvents: 'none' }}>
+                {cur.length > 1 && <polyline points={cur.map(([x, y]) => `${x * 1000},${y * 1000}`).join(' ')} fill="rgba(255,0,0,0.12)" stroke="#ff0000" strokeWidth="3" vectorEffect="non-scaling-stroke" />}
+                {cur.map(([x, y], i) => <circle key={i} cx={x * 1000} cy={y * 1000} r="4" fill="#ff0000" vectorEffect="non-scaling-stroke" />)}
+              </svg>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function PlanPages({ file, info }) {
   const [pages, setPages] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -268,8 +391,12 @@ function PlanPages({ file }) {
       {error ? <div className="text-sm text-red-600">Không mở được mặt bằng: {error}</div>
         : !pages ? <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
         : pages.map((pg, i) => (
-          <img key={i} src={pg.src} alt={`${file.name} trang ${i + 1}`} className="shadow-lg border border-slate-200 bg-white mb-3" style={{ width: pg.landscape ? '11.69in' : '8.2677in', maxWidth: '100%' }} />
+          <div key={i} className="qcf-pw shadow-lg border border-slate-200 bg-white mb-3" style={{ width: pg.landscape ? '11.69in' : '8.2677in', maxWidth: '100%', aspectRatio: pg.W && pg.H ? `${pg.W} / ${pg.H}` : undefined }}>
+            <img src={pg.src} alt={`${file.name} trang ${i + 1}`} />
+            <div style={{ display: 'contents' }} dangerouslySetInnerHTML={{ __html: planOverlayHtml(pg, info, file.zones) }} />
+          </div>
         ))}
+      <style>{PLAN_PRINT_CSS}</style>
     </div>
   );
 }
@@ -290,6 +417,7 @@ export default function QcRecordsView({ kind = 'material' }) {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [listsRaw, setListsRaw] = useState({});
   const [plans, setPlans] = useState([]); // mặt bằng phạm vi (hồ sơ chất lượng)
+  const [zonePlanId, setZonePlanId] = useState(null); // mặt bằng đang khoanh phạm vi
   const [loading, setLoading] = useState(true);
   const [saveState, setSaveState] = useState('idle'); // idle | saving | saved | error | missing
   const [selectedRowId, setSelectedRowId] = useState(null);
@@ -477,22 +605,20 @@ export default function QcRecordsView({ kind = 'material' }) {
         }
       }
     }
-    rowsToPrint.forEach((r) => { (formIds || formIdsFor(r)).forEach((formId) => {
-      // Hai phiếu liền nhau cùng mẫu (vd. lớp 1 → lớp 2) dùng chung trang có tên nên phải tự ngắt,
+    rowsToPrint.forEach((r) => (formIds || formIdsFor(r)).forEach((formId) => {
+      // Hai phiếu liền nhau cùng mẫu dùng chung trang có tên nên phải tự ngắt,
       // ngắt ngay trên phiếu sau (chèn thẻ ngắt riêng sẽ sinh trang trắng).
       let page = renderToStaticMarkup(<QcForm kind={kind} formId={formId} row={r} settings={settings} lists={lists} />);
       if (prevFormId && prevFormId.replace(/[12]$/, '') === formId.replace(/[12]$/, '')) page = page.replace('class="qcf-page', 'class="qcf-brk qcf-page');
       html += page;
       prevFormId = formId;
-    });
-      if (!withPlans || kind !== 'quality') return;
+      // Mỗi phiếu kiểm tra (lớp 1, lớp 2...) đi kèm một tờ mặt bằng ngay sau nó
+      if (!withPlans || kind !== 'quality' || !isLayerForm(formId)) return;
       planFilesFor(plans, r).forEach((f) => (planByUrl.get(f.url) || []).forEach((pg) => {
-        const o = pg.landscape ? 'l' : 'p';
-        const brk = prevFormId === `plan-${o}` ? ' qcf-brk' : ''; // cùng khổ giấy liền nhau thì tự ngắt trang
-        html += `<div class="qcf-plan qcf-plan-${o}${brk}"><img src="${pg.src}"></div>`;
-        prevFormId = `plan-${o}`;
+        html += planPrintHtml(pg, planInfo(r, formId), prevFormId === 'plan', f.zones); // hai tờ mặt bằng liền nhau thì tự ngắt trang
+        prevFormId = 'plan';
       }));
-    });
+    }));
     if (failed.length) alert(`Không đọc được mặt bằng: ${failed.join(', ')}. Bộ in sẽ thiếu các file này.`);
     w.document.open();
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${label} - ${selectedProject}</title>
@@ -501,6 +627,18 @@ export default function QcRecordsView({ kind = 'material' }) {
     w.document.close();
   };
   const allFormIds = FORM_TABS[kind].map((f) => f.id);
+  // Phiếu kiểm tra từng lớp (mastic, sơn lót, sơn phủ) — mỗi phiếu kèm một tờ mặt bằng
+  const isLayerForm = (id) => /^(mastic|sonLot|sonPhu)/.test(id);
+  // Chữ điền lên mặt bằng: công tác (theo lớp của phiếu), tầng, ngày nghiệm thu của dòng
+  const planInfo = (row, formId) => {
+    const n = (String(formId).match(/([12])$/) || [])[1];
+    const ck = String(row.cauKien || '').toLowerCase();
+    const vi = /dầm|trần/.test(ck) ? 'dầm trần' : /tường/.test(ck) ? 'tường' : '';
+    const nameTxt = `${row.tenCongViec || ''} ${row.cauKien || ''}`.toLowerCase();
+    const viec = /mastic|bả|bã/.test(nameTxt) ? 'Bả bột' : /lót/.test(nameTxt) ? 'Sơn lót' : /phủ/.test(nameTxt) ? 'Sơn phủ' : 'Thi công sơn';
+    const cong = [viec, vi].filter(Boolean).join(' ');
+    return { cong, loai: vi === 'tường' ? 'tuong' : 'tran', tang: row.tang || '', ngay: row.ngayNghiemThu || '', tvgs: row.tvgs || '', bce: row.bce || '' };
+  };
   // Bộ phiếu theo nội dung Cấu kiện: PYC, BBNT + bả mastic / sơn lót / sơn phủ (không nhận ra thì in đủ).
   // Mastic và sơn phủ tách theo lớp: "lớp 1-2" → cả hai, "lớp 1" → chỉ lớp 1; không ghi lớp → cả hai.
   const formIdsFor = (row) => {
@@ -538,7 +676,7 @@ export default function QcRecordsView({ kind = 'material' }) {
       return <div className="px-1.5 py-1 text-[12px] whitespace-nowrap">{v}</div>;
     }
     if (col.type === 'date') {
-      return <input type="date" className={base} value={v} onChange={(e) => setCell(r.id, col.key, e.target.value)} />;
+      return <DateCell className={base} value={v} onChange={(val) => setCell(r.id, col.key, val)} />;
     }
     if (col.type === 'textarea') {
       return <AutoTextarea className={`${base} leading-snug`} value={v} onChange={(e) => setCell(r.id, col.key, e.target.value)} />;
@@ -577,7 +715,7 @@ export default function QcRecordsView({ kind = 'material' }) {
     return <span className={`inline-flex items-center gap-1 text-xs font-semibold ${m[2]}`}>{m[0]}{m[1]}</span>;
   };
 
-  const tabs = [{ id: 'input', label: meta.inputLabel, icon: Table2 }, ...FORM_TABS[kind].map((f) => ({ ...f, icon: FileText })), { id: 'config', label: 'Cấu hình', icon: Settings2 }, { id: 'hsqc', label: 'HSQC', icon: Files }];
+  const tabs = [{ id: 'input', label: meta.inputLabel, icon: Table2 }, { id: '__forms', label: 'Phiếu', icon: FileText, group: true }, { id: 'config', label: 'Cấu hình', icon: Settings2 }, { id: 'hsqc', label: 'HSQC', icon: Files }];
   const isHsqc = tab === 'hsqc'; // HSQC = tổng cả bộ phiếu 1-2-3 của dòng đang chọn
   const isFormTab = isHsqc || FORM_TABS[kind].some((f) => f.id === tab);
 
@@ -638,6 +776,7 @@ export default function QcRecordsView({ kind = 'material' }) {
         <div className="flex gap-1 overflow-x-auto min-w-0">
         {tabs.map((t) => {
           const TIcon = t.icon;
+          if (t.group) return <FormsMenu key={t.id} items={FORM_TABS[kind]} tab={tab} onPick={setTab} />;
           const active = tab === t.id;
           return (
             <button key={t.id} type="button" onClick={() => setTab(t.id)}
@@ -756,14 +895,16 @@ export default function QcRecordsView({ kind = 'material' }) {
                 {isHsqc ? (
                   <div className="flex flex-col items-center gap-6">
                     {FORM_TABS[kind].filter((f) => formIdsFor(currentFormRow).includes(f.id)).map((f, i, arr) => (
-                      <div key={f.id}>
-                        <div className="mb-1.5 text-xs font-bold text-slate-500">Phiếu {i + 1}/{arr.length} — {f.label}</div>
-                        <div className="shadow-lg w-fit border border-slate-200">
-                          <QcForm kind={kind} formId={f.id} row={currentFormRow} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(currentFormRow.id, c)} />
+                      <React.Fragment key={f.id}>
+                        <div>
+                          <div className="mb-1.5 text-xs font-bold text-slate-500">Phiếu {i + 1}/{arr.length} — {f.label}</div>
+                          <div className="shadow-lg w-fit border border-slate-200">
+                            <QcForm kind={kind} formId={f.id} row={currentFormRow} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(currentFormRow.id, c)} />
+                          </div>
                         </div>
-                      </div>
+                        {kind === 'quality' && isLayerForm(f.id) && planFilesFor(plans, currentFormRow).map((pf) => <PlanPages key={`${f.id}-${pf.path}`} file={pf} info={planInfo(currentFormRow, f.id)} />)}
+                      </React.Fragment>
                     ))}
-                    {kind === 'quality' && planFilesFor(plans, currentFormRow).map((f) => <PlanPages key={f.path} file={f} />)}
                     {kind === 'quality' && !planFilesFor(plans, currentFormRow).length && (
                       <div className="text-xs text-slate-400">Chưa có mặt bằng cho khối {currentFormRow.khoi || '—'} tầng {currentFormRow.tang || '—'} (thêm ở tab Cấu hình).</div>
                     )}
@@ -810,7 +951,7 @@ export default function QcRecordsView({ kind = 'material' }) {
                 <p className="text-xs text-slate-500 mb-3">Tải PDF mặt bằng cho một khoảng tầng (vd. tầng 02 đến 09 dùng chung, tầng 01 riêng). Mặt bằng khớp khối và tầng sẽ đi kèm bộ hồ sơ khi xem HSQC và in theo bộ.</p>
                 {!plans.length ? <div className="text-sm text-slate-400 py-3 text-center">Chưa có mặt bằng nào. Bấm "Thêm".</div> : (
                   <table className="w-full text-sm">
-                    <thead><tr>{['Khối', 'Từ tầng', 'Đến tầng', 'File PDF', ''].map((h) => <th key={h} className="text-left text-xs text-slate-500 font-semibold px-1 pb-1">{h}</th>)}</tr></thead>
+                    <thead><tr>{['Khối', 'Từ tầng', 'Đến tầng', 'File PDF', 'Phạm vi tô', ''].map((h) => <th key={h} className="text-left text-xs text-slate-500 font-semibold px-1 pb-1">{h}</th>)}</tr></thead>
                     <tbody>
                       {plans.map((pl) => (
                         <tr key={pl.id}>
@@ -831,6 +972,11 @@ export default function QcRecordsView({ kind = 'material' }) {
                           <td className="p-0.5 text-center">
                             <FilesCell files={pl.files || []} title="Mặt bằng" folder={`qc-docs/${safeSeg(selectedProject)}/plans`} onChange={(next) => setPlan(pl.id, { files: next })} />
                           </td>
+                          <td className="p-0.5 text-center whitespace-nowrap">
+                            <button type="button" disabled={!(pl.files || []).length} onClick={() => setZonePlanId(pl.id)} className="px-2 py-1 text-xs font-semibold text-indigo-700 border border-indigo-200 rounded-md hover:bg-indigo-50 disabled:opacity-40">
+                              Khoanh phạm vi{(pl.zones?.tuong?.length || pl.zones?.tran?.length) ? ` (${pl.zones?.tuong?.length || 0}/${pl.zones?.tran?.length || 0})` : ''}
+                            </button>
+                          </td>
                           <td className="w-8 text-center">
                             <button type="button" title="Xóa mục" onClick={() => openGlobalConfirm('Xóa mục mặt bằng này cùng file đã tải?', () => { const paths = (pl.files || []).map((f) => f.path); if (paths.length) supabase.storage.from('project-notes').remove(paths).catch(console.error); updatePlans((prev) => prev.filter((x) => x.id !== pl.id)); }, 'Xóa mặt bằng')} className="p-1 text-slate-400 hover:text-red-600"><Trash2 className="w-3.5 h-3.5" /></button>
                           </td>
@@ -838,6 +984,9 @@ export default function QcRecordsView({ kind = 'material' }) {
                       ))}
                     </tbody>
                   </table>
+                )}
+                {zonePlanId && plans.find((x) => x.id === zonePlanId) && (
+                  <ZoneEditor plan={plans.find((x) => x.id === zonePlanId)} onClose={() => setZonePlanId(null)} onSave={(zones) => setPlan(zonePlanId, { zones })} />
                 )}
               </div>
             )}

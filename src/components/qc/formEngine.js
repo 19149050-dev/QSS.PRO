@@ -324,11 +324,5 @@ export function evaluateForm(kind, formId, row) {
     if (e.b !== undefined) return;
     if (e.f !== undefined || e.v !== undefined || e.d !== undefined) values[`${e.r},${e.c}`] = cellValue(ctx, layout.sheet, e.c, e.r);
   });
-  // ghi rõ lớp trên tiêu đề để phân biệt hai biên bản
-  if (lop) {
-    Object.keys(values).forEach((k) => {
-      if (/^\s*THI CÔNG (LỚP MASTIC|SƠN PHỦ)/.test(String(values[k]))) values[k] = `${String(values[k]).trim()} - LỚP ${lop}`;
-    });
-  }
   return { layout, values };
 }
