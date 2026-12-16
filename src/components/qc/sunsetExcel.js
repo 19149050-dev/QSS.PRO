@@ -123,7 +123,7 @@ export function sunsetExcelForm(id, row, settings) {
     C12: 'HĐ số: '+contract,
     ...(isB ? {A39:supervisor,C39:representative,F39:chief} : {}),
     A40: supervisor, C40: representative, F40: chief,
-    C34: '', C35: '', C36: '', C37: ''
+    C34: '', C35: '', C36: '', ...(isB ? {} : {C37: ''})
   };
   const byAddress = id==='pyc' ? {
     X6: 'Phú Quốc, '+fmtNgayThangNam(request), H7: project, H8: work, H9: location,
