@@ -3,6 +3,7 @@
 import React from 'react';
 import { colName, displayValue } from './formEngine';
 import LAYOUTS from './formLayouts.json';
+import SUNSET_LAYOUTS from './sunsetLayouts.json';
 
 const PX_PER_IN = 96;
 const A4_W_IN = 8.2677; // 210mm
@@ -11,7 +12,7 @@ const IMG_INSET = 2; // logo thụt vào 2px để nền ảnh không che đư�
 const pageClass = (id) => `qcf-pg-${String(id).replace('/', '-')}`;
 
 // Lề in riêng của từng phiếu (đặt theo Sheet gốc)
-const PAGE_CSS = Object.values(LAYOUTS).map((l) => {
+const PAGE_CSS = [...Object.values(LAYOUTS), ...Object.values(SUNSET_LAYOUTS)].map((l) => {
   const m = l.page.margins;
   const id = String(l.id).replace('/', '-');
   return `.qcf-pg-${id}{page:qcp-${id}}@page qcp-${id}{size:A4 portrait;margin:${m.t}in ${m.r}in ${m.b}in ${m.l}in}`;
@@ -133,13 +134,33 @@ export default function SheetForm({ layout, values, checks = {}, onToggle = null
           if (st && st.h) props.style.textAlign = cellCss(st).textAlign;
         } else if (e.rt && values[key] === undefined) {
           content = e.rt.map((run, i) => <span key={i} style={fontCss(run)}>{run.t}</span>);
-        } else if (e.f !== undefined || e.v !== undefined || e.d !== undefined) {
+        } else if (values[key] !== undefined || e.f !== undefined || e.v !== undefined || e.d !== undefined) {
           const raw = values[key];
           numberLike = typeof raw === 'number';
-          content = displayValue(raw, st && st.nf);
+          content = displayValue(layout.id.startsWith('sunset-') ? raw ?? e.v : raw, st && st.nf);
         }
       }
       if (!props.style) props.style = cellCss(st, numberLike);
+      // Excel lưu viền phải ở ô cuối của vùng gộp. Giữ viền khi vẽ ô neo.
+      const endCol = c + (sp?.[1] || 1) - 1;
+      const borderedArea = layout.id === 'sunset-pyc' ? (r >= 10 && r <= 21) || (r >= 23 && r <= 27)
+        : layout.id === 'sunset-catalog' ? r >= 2
+        : /^sunset-(?:mastic1|sonLot)$/.test(layout.id) ? r <= 35
+        : false;
+      if (borderedArea && endCol === layout.cols.length - 1) {
+        props.style.borderRight = '1px solid #000';
+      }
+      if (!borderedArea && /^sunset-/.test(layout.id) && endCol === layout.cols.length - 1) {
+        props.style.borderRight = 'none';
+      }
+      if (/^sunset-(?:mastic1|sonLot)$/.test(layout.id) && r === 32 && c === 0) {
+        props.style.verticalAlign = 'middle';
+        props.style.textAlign = 'center';
+        props.style.borderBottom = '1px solid #000';
+      }
+      if (/^sunset-(?:mastic1|sonLot)$/.test(layout.id) && r === layout.rows.length - 1) {
+        props.style.borderBottom = 'none';
+      }
       if (st && st.w) props.className = 'qcf-w';
       tds.push(<td key={key} {...props}>{content}</td>);
     }

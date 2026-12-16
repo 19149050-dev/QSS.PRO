@@ -1,3 +1,4 @@
+import { scopeSvg } from './scopeGeometry';
 // Mặt bằng phạm vi kèm hồ sơ chất lượng: khớp theo khối / tầng và đổi file PDF (hoặc ảnh) thành các trang ảnh.
 // Mỗi mục: { id, khoi: '' (mọi khối) | 'G8', from: '02', to: '09', files: [{ name, url, path, type }] }
 
@@ -102,6 +103,7 @@ export const PLAN_PRINT_CSS = `
 .qcf-pov b{font-weight:700;margin:0 .3em}
 .qcf-zone{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .qcf-plan-l{page:qcpplanl;width:285mm;height:197mm}
+.qcf-scope img{filter:grayscale(1);opacity:.72}
 .qcf-plan-p{page:qcpplanp;width:198mm;height:284mm}
 `;
 
@@ -118,10 +120,10 @@ export function zonesSvg(pg, polys) {
 }
 
 // Nội dung điền lên mặt bằng: { cong: 'Bả bột lớp 1 dầm trần', tang: '05', ngay: '2026-12-02' }
-export function planOverlayHtml(pg, info, zones) {
+export function planOverlayHtml(pg, info, zones, mono = false) {
   const f = pg.fields || {};
   if (!info || !pg.W || !pg.H) return '';
-  let out = zonesSvg(pg, zones && zones[info.loai]);
+  let out = info.scope ? scopeSvg(info.scope.block, info.scope, mono) : zonesSvg(pg, zones && zones[info.loai]);
   if (!f.cong && !f.ngay && !f.tvgs && !f.bce) return out;
   const cell = (b, html, widthPt, size = b.h) => {
     return `<span class="qcf-pov" style="left:${pct(b.x - 2, pg.W)};top:${pct(b.y - 1.02 * size, pg.H)};width:${pct(widthPt, pg.W)};height:${pct(1.35 * size, pg.H)};font-size:${((size / pg.W) * 100).toFixed(4)}cqw;padding-left:${pct(2, pg.W)}">${html}</span>`;
@@ -161,5 +163,5 @@ export function planPrintHtml(pg, info, brk, zones) {
   const w = Math.min(vw, vh * ratio);
   const h = w / ratio;
   const rot = turn ? 'transform:rotate(-90deg);' : '';
-  return `<div class="qcf-plan qcf-plan-p${brk ? ' qcf-brk' : ''}"><div class="qcf-pw" style="width:${w.toFixed(2)}mm;height:${h.toFixed(2)}mm;${rot}"><img src="${pg.src}">${planOverlayHtml(pg, info, zones)}</div></div>`;
+  return `<div class="qcf-plan qcf-plan-p${info?.scope ? ' qcf-scope' : ''}${brk ? ' qcf-brk' : ''}"><div class="qcf-pw" style="width:${w.toFixed(2)}mm;height:${h.toFixed(2)}mm;${rot}"><img src="${pg.src}">${planOverlayHtml(pg, info, zones, true)}</div></div>`;
 }

@@ -169,7 +169,7 @@ export const QUALITY_COLUMNS = [
   { key: 'tenCongViec', label: 'Tên công việc', type: 'select', list: 'congTac', optValue: 'name', w: 170 },
   { key: 'maCongTac', label: 'Mã công tác', type: 'hidden', w: 60 },
   { key: 'soBB', label: 'Số BB cho từng công tác', type: 'hidden', w: 60 },
-  { key: 'cauKien', label: 'Cấu kiện', type: 'text', w: 420 },
+  { key: 'cauKien', label: 'Cấu kiện', type: 'text', w: 330 },
   { key: 'truc', label: 'Trục', type: 'text', w: 95 },
   { key: 'ngayKiemTra', label: 'Ngày kiểm tra / Ngày đổ bê tông', type: 'date', w: 120 },
   { key: 'ngayNghiemThu', label: 'Ngày nghiệm thu', type: 'date', w: 120 },
@@ -184,7 +184,7 @@ export const QUALITY_COLUMNS = [
   { key: 'tinhTrang', label: 'Tình trạng', type: 'select', list: 'tinhTrang', w: 100 },
   { key: 'ngayGiaoIDCo', label: 'Ngày giao hồ sơ qua IDCo', type: 'date', w: 120 },
   { key: 'hangMucRow', label: 'Hạng mục', type: 'hidden', w: 140 },
-  { key: 'ghiChu', label: 'Ghi chú', type: 'textarea', w: 130 },
+  { key: 'ghiChu', label: 'Ghi chú', type: 'textarea', w: 54 },
   { key: 'nhatKy', label: 'Nhật ký', type: 'textarea', w: 130 }
 ];
 

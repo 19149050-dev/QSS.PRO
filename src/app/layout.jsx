@@ -1,4 +1,5 @@
 import './globals.css';
+import '@/components/qc/SunsetRecords.css';
 import { Inter } from 'next/font/google';
 import { Toaster } from 'react-hot-toast';
 
