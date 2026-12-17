@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS, SETTINGS_FIELDS, LIST_DEFS, MATERIAL_COLUMNS, QUALITY_COLUMNS, FORM_TABS,
-  mergeLists, computeRows, newRow, fmtDMY, addDays
+  mergeLists, computeRows, newRow, fmtDMY, addDays, groupMembers, groupFormIds, groupFormRow
 } from '@/components/qc/qcConfig';
 import SunsetRecords from '@/components/qc/SunsetRecords';
 import { SUNSET, sunsetSettings, sunsetLists, sunsetFields, sunsetLabel } from '@/components/qc/sunset';
@@ -624,7 +624,12 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
   // ===== Biểu mẫu =====
   // Hồ sơ đã in (Đang xuất / Đang BCE) xếp xuống đáy danh sách phiếu, bảng Đầu vào vẫn giữ thứ tự STT
   const isPrinted = (r) => kind === 'material' && ['Đang xuất', 'Đang BCE'].includes(r.giaoHoSo);
-  const filledRows = computed.filter((r) => r.soPhieu).sort((x, y) => Number(isPrinted(x)) - Number(isPrinted(y)));
+  // Bộ trần + tường chung hồ sơ chỉ hiện một lần (theo dòng mở bộ); các phiếu lấy dữ liệu từ formRow
+  const allFilled = computed.filter((r) => r.soPhieu);
+  const filledRows = allFilled.filter((r) => !r.groupId || r.groupId === r.id).sort((x, y) => Number(isPrinted(x)) - Number(isPrinted(y)));
+  const groupOf = (row) => (!sunset && kind === 'quality' ? groupMembers(allFilled, row) : null);
+  const formRow = (row, formId) => { const g = groupOf(row); return (g && groupFormRow(g, formId)) || row; };
+  const groupLabel = (row) => { const g = groupOf(row); return !g ? '' : g.tran && g.tuong ? ' · trần + tường' : g.tran ? ' · trần' : ' · tường'; };
   const currentFormRow = filledRows.find((r) => r.id === selectedRowId) || filledRows[0] || null;
   const formIdx = currentFormRow ? filledRows.indexOf(currentFormRow) : -1;
   // Chọn đợt để in (hồ sơ vật liệu theo cột Đợt, IPC chỉ để ghi chú; hồ sơ chất lượng vẫn theo IPC)
@@ -654,7 +659,7 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
     if (withPlans && kind === 'quality' && !sunset) {
       w.document.write('<p style="font-family:sans-serif;padding:24px">Đang chuẩn bị mặt bằng phạm vi...</p>');
       for (const r of rowsToPrint) {
-        for (const f of filesForRow(r)) {
+        for (const f of (formIds || formIdsFor(r)).filter(isLayerForm).flatMap((id) => filesForRow(formRow(r, id)))) {
           if (planByUrl.has(f.url)) continue;
           try { planByUrl.set(f.url, await planPages(f)); }
           catch (err) { planByUrl.set(f.url, []); failed.push(f.name); }
@@ -664,14 +669,15 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
     rowsToPrint.forEach((r) => (formIds || formIdsFor(r)).filter((formId) => formId !== 'catalog' || label.startsWith('DANHMUCHSNT')).forEach((formId) => {
       // Hai phiếu liền nhau cùng mẫu dùng chung trang có tên nên phải tự ngắt,
       // ngắt ngay trên phiếu sau (chèn thẻ ngắt riêng sẽ sinh trang trắng).
-      let page = renderToStaticMarkup(<QcForm sunset={sunset} kind={kind} formId={formId} row={r} settings={settings} lists={lists} />);
+      const fr = formRow(r, formId);
+      let page = renderToStaticMarkup(<QcForm sunset={sunset} kind={kind} formId={formId} row={fr} settings={settings} lists={lists} />);
       if (prevFormId && prevFormId.replace(/[12]$/, '') === formId.replace(/[12]$/, '')) page = page.replace('class="qcf-page', 'class="qcf-brk qcf-page');
       html += page;
       prevFormId = formId;
       // Mỗi phiếu kiểm tra (lớp 1, lớp 2...) đi kèm một tờ mặt bằng ngay sau nó
       if (!withPlans || sunset || kind !== 'quality' || !isLayerForm(formId)) return;
-      filesForRow(r).forEach((f) => (planByUrl.get(f.url) || []).forEach((pg) => {
-        html += planPrintHtml(pg, planInfo(r, formId), prevFormId === 'plan', f.zones); // hai tờ mặt bằng liền nhau thì tự ngắt trang
+      filesForRow(fr).forEach((f) => (planByUrl.get(f.url) || []).forEach((pg) => {
+        html += planPrintHtml(pg, planInfo(fr, formId), prevFormId === 'plan', f.zones); // hai tờ mặt bằng liền nhau thì tự ngắt trang
         prevFormId = 'plan';
       }));
     }));
@@ -745,6 +751,8 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
       return ['pyc', 'bbnt', ...allFormIds.filter((id) => ids.includes(id))];
     }
     if (kind !== 'quality' || !row) return allFormIds;
+    const g = groupOf(row);
+    if (g) return groupFormIds(g);
     const t = `${row.cauKien || ''} ${row.tenCongViec || ''}`.toLowerCase();
     const m = String(row.cauKien || '').toLowerCase().match(/l[ớo]p\s*((?:\d\s*(?:[-–,&+]|và)?\s*)+)/);
     const found = ['1', '2'].filter((n) => m && m[1].includes(n));
@@ -760,7 +768,7 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
   // Cột Tên vật liệu co vừa khít theo tên dài nhất đang chọn trong bảng
   const vlWidth = Math.min(240, Math.max(84, computed.reduce((n, r) => Math.max(n, (r.tenVatLieu || '').length), 0) * 7 + 30));
   const visibleCols = meta.columns
-    .filter((col) => col.type !== 'hidden' && !(sunset && kind === 'quality' && ['khoi','truc','cauKien','tvgs','ngayGiaoBCE','ngayGiaoIDCo'].includes(col.key)))
+    .filter((col) => col.type !== 'hidden' && !(sunset && kind === 'quality' && ['soPhieu','bbnt','checklist','khoi','truc','cauKien','tvgs','ngayGiaoBCE','ngayGiaoIDCo'].includes(col.key)))
     .map((col) => {
       if (sunset && col.key === 'ngayKiemTra') return {...col, label:'Ngày kiểm tra', type:'computedDate'};
       if (sunset && col.key === 'tenCongViec') return {...col, label:'Nội dung yêu cầu nghiệm thu', type:'textarea', w:380};
@@ -778,9 +786,32 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
     return computed.filter((r) => Object.values(r).some((v) => typeof v === 'string' && v.toLowerCase().includes(q)));
   }, [computed, search]);
 
+  // Giống Sheet: mỗi bộ trần + tường có một dòng đầu (chỉ xem) mang số phiếu, khối, tầng, cấu kiện gộp;
+  // bên dưới là dòng trần rồi dòng tường (để trống số phiếu). Chỉ đổi cách hiển thị, dữ liệu giữ nguyên.
+  const tableRows = useMemo(() => {
+    if (sunset || kind !== 'quality') return visibleRows;
+    const out = [];
+    const done = new Set();
+    for (const r of visibleRows) {
+      if (!r.groupId) { out.push(r); continue; }
+      if (done.has(r.groupId)) continue;
+      done.add(r.groupId);
+      const members = visibleRows.filter((x) => x.groupId === r.groupId).sort((a, b) => Number(a.part === 'tuong') - Number(b.part === 'tuong'));
+      const g = { tran: members.find((x) => x.part === 'tran') || null, tuong: members.find((x) => x.part === 'tuong') || null };
+      out.push({ ...groupFormRow(g, 'pyc'), id: `group:${r.groupId}`, stt: '', groupHead: true }, ...members.map((m) => ({ ...m, groupSub: true })));
+    }
+    return out;
+  }, [visibleRows, sunset, kind]);
+  const GROUP_HEAD_KEYS = new Set(['soPhieu', 'bbnt', 'checklist', 'khoi', 'tang', 'tenCongViec', 'maCongTac', 'cauKien', 'truc', 'ngayNghiemThu', 'batDau', 'ketThuc', 'bce', 'tvgs', 'ipc']);
+
   // ===== Ô nhập trong bảng =====
   const renderCell = (col, r) => {
     const v = r[col.key] ?? '';
+    if (r.groupHead) {
+      if (!GROUP_HEAD_KEYS.has(col.key)) return null;
+      return <div className="px-1.5 py-1 text-[12px] whitespace-pre-wrap">{col.type === 'date' ? fmtDMY(v) : String(v)}</div>;
+    }
+    if (r.groupSub && ['soPhieu', 'bbnt', 'checklist'].includes(col.key)) return null;
     if (col.type === 'files') {
       return <FilesCell files={r[col.key] || []} title={col.title || col.label} folder={`qc-docs/${safeSeg(selectedProject)}/${kind}/${r.id}`} onChange={(next) => setCell(r.id, col.key, next)} />;
     }
@@ -830,6 +861,8 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
   };
 
 
+  // Phạm vi mặt bằng: đang xem checklist .2 thì sửa phạm vi dòng tường, còn lại theo dòng đang chọn
+  const scopeRow = currentFormRow && isLayerForm(tab) ? formRow(currentFormRow, tab) : currentFormRow;
   const isHsqc = tab === 'hsqc'; // HSQC = tổng cả bộ phiếu 1-2-3 của dòng đang chọn
   const isFormTab = isHsqc || FORM_TABS[kind].some((f) => f.id === tab);
 
@@ -927,21 +960,21 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleRows.map((r) => {
+                  {tableRows.map((r) => {
                     // Hồ sơ vật liệu: đã xuất / đã ký là chốt sổ, làm xám cả dòng
                     const closed = kind === 'material' && ['Đang xuất', 'Đã ký'].includes(r.giaoHoSo);
                     return (
-                    <tr key={r.id} className="group hover:bg-indigo-50/40">
+                    <tr key={r.id} className={`group hover:bg-indigo-50/40${r.groupHead ? ' font-medium' : ''}`} title={r.groupHead ? 'Dòng đầu bộ hồ sơ (tự tính từ dòng trần và tường bên dưới)' : undefined}>
                       {visibleCols.map((c) => (
                         <td key={c.key} className={`border ${closed ? 'border-slate-400' : 'border-slate-300'} align-top p-0 ${closed ? 'bg-slate-300' : c.type === 'computed' || c.type === 'stt' ? 'bg-orange-100/70' : 'bg-white'} ${c.key === 'stt' ? 'text-right' : ''}`}>
                           {renderCell(c, r)}
                         </td>
                       ))}
                       <td className={`border ${closed ? 'border-slate-400' : 'border-slate-300'} px-1 align-top ${closed ? 'bg-slate-300' : 'bg-white'}`}>
-                        <div className="flex items-center gap-0.5 opacity-40 group-hover:opacity-100">
+                        {!r.groupHead && <div className="flex items-center gap-0.5 opacity-40 group-hover:opacity-100">
                           <button type="button" title="Chèn dòng bên dưới" onClick={() => insertAfter(r.id)} className="p-1 rounded hover:bg-emerald-100 text-emerald-600"><Plus className="w-3.5 h-3.5" /></button>
                           <button type="button" title="Xóa dòng" onClick={() => deleteRow(r.id)} className="p-1 rounded hover:bg-red-100 text-red-600"><Trash2 className="w-3.5 h-3.5" /></button>
-                        </div>
+                        </div>}
                       </td>
                     </tr>
                     );
@@ -972,7 +1005,7 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
               <select value={currentFormRow?.id || ''} onChange={(e) => setSelectedRowId(e.target.value)} className="px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold max-w-[520px] focus:outline-none focus:ring-2 focus:ring-indigo-400">
                 {filledRows.length === 0 && <option value="">Chưa có dòng nào được nhập</option>}
                 {filledRows.map((r) => (
-                  <option key={r.id} value={r.id}>{r.stt} · {r[meta.mainField]}{kind === 'quality' ? ` · ${r.khoi || ''} T${r.tang || ''}` : ` · đợt ${r.dot}`} · NT {fmtDMY(r.ngayNghiemThu) || '—'} · {r.ipc || 'chưa có IPC'}{isPrinted(r) ? ' · Đã in' : ''}</option>
+                  <option key={r.id} value={r.id}>{r.stt} · {r[meta.mainField]}{kind === 'quality' ? ` · ${r.khoi || ''} T${r.tang || ''}${groupLabel(r)}` : ` · đợt ${r.dot}`} · NT {fmtDMY(r.ngayNghiemThu) || '—'} · {r.ipc || 'chưa có IPC'}{isPrinted(r) ? ' · Đã in' : ''}</option>
                 ))}
               </select>
               <button type="button" disabled={formIdx < 0 || formIdx >= filledRows.length - 1} onClick={() => setSelectedRowId(filledRows[formIdx + 1].id)} className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40"><ChevronRight className="w-4 h-4" /></button>
@@ -1013,11 +1046,11 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
                           <div>
                             <div className="mb-1.5 text-xs font-bold text-slate-500">Phiếu {i + 1}/{arr.length} — {f.label}</div>
                             <div className="shadow-lg w-fit border border-slate-200">
-                              <QcForm sunset={sunset} kind={kind} formId={f.id} row={currentFormRow} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(currentFormRow.id, c)} />
+                              <QcForm sunset={sunset} kind={kind} formId={f.id} row={formRow(currentFormRow, f.id)} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(formRow(currentFormRow, f.id).id, c)} />
                             </div>
                           </div>
                         )}
-                        {kind === 'quality' && !sunset && isLayerForm(f.id) && filesForRow(currentFormRow).map((pf) => <PlanPages key={`${f.id}-${pf.path}`} file={pf} info={planInfo(currentFormRow, f.id)} />)}
+                        {kind === 'quality' && !sunset && isLayerForm(f.id) && filesForRow(formRow(currentFormRow, f.id)).map((pf) => <PlanPages key={`${f.id}-${pf.path}`} file={pf} info={planInfo(formRow(currentFormRow, f.id), f.id)} />)}
                       </React.Fragment>
                     ))}
                     {kind === 'quality' && !sunset && !filesForRow(currentFormRow).length && (
@@ -1032,7 +1065,7 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
                   </div>
                 ) : (
                   <div className="shadow-lg mx-auto w-fit border border-slate-200">
-                    <QcForm sunset={sunset} kind={kind} formId={tab} row={currentFormRow} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(currentFormRow.id, c)} />
+                    <QcForm sunset={sunset} kind={kind} formId={tab} row={formRow(currentFormRow, tab)} settings={settings} lists={lists} interactive onChecksChange={(c) => setChecks(formRow(currentFormRow, tab).id, c)} />
                   </div>
                 )}
                 <p className="text-center text-xs text-slate-400 mt-2">Bấm vào ô vuông để đánh dấu Đạt / Không đạt — được lưu cùng dòng dữ liệu.</p>
@@ -1142,12 +1175,12 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
       {scopeOpen && currentFormRow && createPortal(
         <div className="fixed inset-0 z-[90] overflow-auto bg-slate-900/60 p-4">
           <div className="mx-auto max-w-[1600px] rounded-xl bg-slate-50 shadow-xl">
-            <ScopeWorkspace currentId={currentFormRow.id}
-              records={filledRows.filter(r => recordBlock(r) === recordBlock(currentFormRow))}
-              key={currentFormRow.id} block={recordBlock(currentFormRow)} info={planInfo(currentFormRow,tab)}
+            <ScopeWorkspace currentId={scopeRow.id}
+              records={allFilled.filter(r => recordBlock(r) === recordBlock(currentFormRow))}
+              key={scopeRow.id} block={recordBlock(currentFormRow)} info={planInfo(scopeRow,tab)}
               onClose={() => setScopeOpen(false)}
               onSave={(value, ids) => {
-                const selected = filledRows.filter(r => ids.includes(r.id) && recordBlock(r) === value.block && recordScopeMode(r) === value.mode);
+                const selected = allFilled.filter(r => ids.includes(r.id) && recordBlock(r) === value.block && recordScopeMode(r) === value.mode);
                 if (!selected.length || selected.length !== ids.length) return;
                 const next = {...settings.scopeSelections};
                 for (const r of selected) next['record:'+r.id] = value;

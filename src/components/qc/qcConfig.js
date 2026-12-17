@@ -160,7 +160,7 @@ export const MATERIAL_COLUMNS = [
 
 export const QUALITY_COLUMNS = [
   { key: 'stt', label: 'STT', type: 'stt', w: 56 },
-  { key: 'soPhieu', label: 'Số Phiếu YC', type: 'hidden', w: 220 },
+  { key: 'soPhieu', label: 'Số Phiếu YC', type: 'computed', w: 220 }, // hiện ở bảng (chỉ xem), tự tính
   { key: 'bbnt', label: 'BBNT', type: 'hidden', w: 230 },
   { key: 'checklist', label: 'Checklist', type: 'hidden', w: 220 },
   { key: 'khoi', label: 'Khối', type: 'select', list: 'khoi', optValue: 'code', w: 70 },
@@ -225,12 +225,28 @@ export const computeRows = (kind, rows, lists, settings) => {
       });
     });
   } else {
+    // Bả mastic theo ý TVGS: mỗi tầng một bộ hồ sơ chung cho dòng trần và dòng tường
+    // (chung số PYC / BBNT, checklist .1 = trần, .2 = tường).
+    const groups = [];
     rows.forEach((r, i) => {
       const ct = (lists.congTac || []).find((x) => x.name === r.tenCongViec);
       const ma = ct?.code || '';
       const has = !!r.tenCongViec;
       const prev = out.slice(0, i);
-      const soBB = has ? prev.filter((p) => p.maCongTac === ma && p.khoi === r.khoi && p.tang === r.tang && p.boMon === r.boMon).length + 1 : '';
+      const part = has && isMasticWork(r) ? cauKienPart(r.cauKien) : '';
+      const sameKey = (p) => p.maCongTac === ma && p.khoi === r.khoi && p.tang === r.tang && p.boMon === r.boMon;
+      let group = null;
+      let soBB = '';
+      if (part) {
+        group = groups.find((g) => g.key === `${ma}|${r.khoi}|${r.tang}|${r.boMon}` && !g.parts[part]);
+        if (group) soBB = group.soBB;
+      }
+      if (has && !group) {
+        // số bộ = số bộ / dòng riêng đã có của cùng công tác, khối, tầng (một bộ trần + tường chỉ tính một lần)
+        soBB = new Set(prev.filter(sameKey).map((p) => p.groupId || p.id)).size + 1;
+        if (part) { group = { id: r.id, key: `${ma}|${r.khoi}|${r.tang}|${r.boMon}`, soBB, parts: {} }; groups.push(group); }
+      }
+      if (group) group.parts[part] = r.id;
       const code = (t) => (has ? `${prefix}-${String(r.khoi || '').split(',').map((s) => s.trim()).filter(Boolean).join('+')}-${pad(r.tang, 2)}-${t}-${r.boMon || ''}-${pad(ma, 2)}${String(soBB).padStart(2, '0')}` : '');
       out.push({
         ...r,
@@ -240,11 +256,67 @@ export const computeRows = (kind, rows, lists, settings) => {
         soPhieu: code('IR'),
         bbnt: code('MOA'),
         checklist: code('INR'),
-        hangMucRow: hangMucOf(r, 'quality')
+        hangMucRow: hangMucOf(r, 'quality'),
+        ...(group ? { groupId: group.id, part } : {})
       });
     });
   }
   return out;
+};
+
+// Dòng bả mastic / bả bột
+export const isMasticWork = (r) => /mastic|bả|bã|ba\s*bột/i.test(`${r.tenCongViec || ''} ${r.cauKien || ''}`.normalize('NFC'));
+// Cấu kiện chỉ là trần (dầm, trần) hoặc chỉ là tường (tường, cột, trụ); ghi cả hai thì không tách
+export const cauKienPart = (text) => {
+  const t = String(text || '').normalize('NFC').toLowerCase();
+  const tran = /dầm|trần/.test(t);
+  const tuong = /tường|cột|trụ/.test(t);
+  return tran && !tuong ? 'tran' : tuong && !tran ? 'tuong' : '';
+};
+
+// "Dầm, trần căn hộ tầng 02" + "Tường, cột, trụ căn hộ tầng 02" → "Dầm, trần, tường, cột, trụ căn hộ tầng 02"
+const TANG_TAIL = /\s*((?:căn hộ\s+)?tầng\s+\S+)\s*$/i;
+export const joinCauKien = (tran, tuong) => {
+  const a = String(tran || '').normalize('NFC').trim();
+  const b = String(tuong || '').normalize('NFC').trim();
+  if (!a || !b) return a || b;
+  const tail = (a.match(TANG_TAIL) || b.match(TANG_TAIL) || [])[1] || '';
+  const strip = (s) => s.replace(TANG_TAIL, '').replace(/[,;\s]+$/, '');
+  const rest = strip(b);
+  return `${strip(a)}, ${rest.charAt(0).toLowerCase()}${rest.slice(1)}${tail ? ` ${tail}` : ''}`;
+};
+
+// Bộ hồ sơ của một dòng đã tính: các dòng trần / tường chung bộ (theo groupId)
+export const groupMembers = (computedRows, row) => {
+  if (!row?.groupId) return null;
+  const members = computedRows.filter((x) => x.groupId === row.groupId);
+  return { tran: members.find((x) => x.part === 'tran') || null, tuong: members.find((x) => x.part === 'tuong') || null };
+};
+
+// Bộ đủ (PYC + BBNT + 2 checklist) khi cả trần và tường đã có ngày nghiệm thu; mới xong một phần thì chỉ có checklist + mặt bằng
+export const groupFormIds = (g) => {
+  const done = (x) => !!(x && x.ngayNghiemThu);
+  const ids = [...(g.tran ? ['mastic1'] : []), ...(g.tuong ? ['mastic2'] : [])];
+  return done(g.tran) && done(g.tuong) ? ['pyc', 'bbnt', ...ids] : ids;
+};
+
+// Dòng dữ liệu đưa vào từng phiếu của bộ: PYC/BBNT là dòng gộp, checklist .1 / .2 là dòng trần / tường
+export const groupFormRow = (g, formId) => {
+  const base = g.tran || g.tuong;
+  if (formId === 'mastic1' || formId === 'mastic2') {
+    const r = formId === 'mastic1' ? g.tran : g.tuong;
+    return r ? { ...r, checklist: `${r.checklist} .${formId === 'mastic1' ? 1 : 2}` } : null;
+  }
+  if (!g.tran || !g.tuong) return base;
+  const last = String(g.tuong.ngayNghiemThu || '') > String(g.tran.ngayNghiemThu || '') ? g.tuong : g.tran;
+  return {
+    ...base,
+    cauKien: joinCauKien(g.tran.cauKien, g.tuong.cauKien),
+    ngayKiemTra: [g.tran.ngayKiemTra, g.tuong.ngayKiemTra].filter(Boolean).sort().pop() || '',
+    ngayNghiemThu: last.ngayNghiemThu,
+    batDau: last.batDau,
+    ketThuc: last.ketThuc
+  };
 };
 
 // ===== Checklist các biên bản kiểm tra =====
@@ -354,8 +426,8 @@ export const FORM_TABS = {
   quality: [
     { id: 'pyc', label: '1. PYC' },
     { id: 'bbnt', label: '2. BBNT' },
-    { id: 'mastic1', label: '3a. Mastic lớp 1' },
-    { id: 'mastic2', label: '3b. Mastic lớp 2' },
+    { id: 'mastic1', label: '3a. Mastic .1 (trần)' },
+    { id: 'mastic2', label: '3b. Mastic .2 (tường)' },
     { id: 'sonLot', label: '4. Sơn lót' },
     { id: 'sonPhu1', label: '5a. Sơn phủ lớp 1' },
     { id: 'sonPhu2', label: '5b. Sơn phủ lớp 2' }

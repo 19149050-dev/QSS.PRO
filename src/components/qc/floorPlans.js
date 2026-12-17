@@ -1,4 +1,5 @@
-import { scopeSvg } from './scopeGeometry';
+import { scopeSvg, scopeZones } from './scopeGeometry';
+import { A4_PLAN_MM, coverPrintBounds, planInkBounds, planPrintGeometry } from './planPrintFit';
 // Mặt bằng phạm vi kèm hồ sơ chất lượng: khớp theo khối / tầng và đổi file PDF (hoặc ảnh) thành các trang ảnh.
 // Mỗi mục: { id, khoi: '' (mọi khối) | 'G8', from: '02', to: '09', files: [{ name, url, path, type }] }
 
@@ -26,6 +27,11 @@ export function planFilesFor(plans, row) {
 
 const isPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
 const CACHE = new Map();
+const builtInPlan = (url) => /^\/qc-plans\/(G8|G9|H9-H12)\.pdf(?:[?#].*)?$/i.test(url);
+function measuredBounds(ctx, w, h, detect = false) {
+  try { return planInkBounds(ctx.getImageData(0, 0, w, h).data, w, h, detect); }
+  catch { return [0, 0, 1, 1]; } // A remote image may be displayable but not readable via canvas.
+}
 
 // Tìm dòng "Mặt bằng nghiệm thu công tác ..... Tầng ....." và "Ngày ..../..../...." trong mẫu để điền đè lên
 async function readFields(page, base) {
@@ -45,7 +51,18 @@ async function readPages(file) {
   if (!isPdf(file)) {
     const img = new Image();
     await new Promise((ok, fail) => { img.onload = ok; img.onerror = () => fail(new Error('không mở được ảnh')); img.src = file.url; });
-    return [{ src: file.url, landscape: img.naturalWidth > img.naturalHeight, W: img.naturalWidth, H: img.naturalHeight, fields: {} }];
+    const W = img.naturalWidth, H = img.naturalHeight;
+    let printBounds;
+    try {
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 1800 / Math.max(W, H));
+      canvas.width = Math.max(1, Math.round(W * scale));
+      canvas.height = Math.max(1, Math.round(H * scale));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      printBounds = measuredBounds(ctx, canvas.width, canvas.height);
+    } catch { /* keep full image when measurement is unavailable */ }
+    return [{ src: file.url, landscape: W > H, W, H, fields: {}, printBounds }];
   }
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
@@ -61,7 +78,7 @@ async function readPages(file) {
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(viewport.width);
     canvas.height = Math.round(viewport.height);
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx, viewport }).promise;
@@ -81,7 +98,8 @@ async function readPages(file) {
         }
       }
     } catch (e) { /* bỏ qua: dùng vị trí mặc định */ }
-    pages.push({ src: canvas.toDataURL('image/jpeg', 0.9), landscape: canvas.width > canvas.height, W: base.width, H: base.height, fields });
+    const printBounds = measuredBounds(ctx, canvas.width, canvas.height, builtInPlan(file.url));
+    pages.push({ src: canvas.toDataURL('image/jpeg', 0.9), landscape: canvas.width > canvas.height, W: base.width, H: base.height, fields, printBounds });
   }
   return pages;
 }
@@ -95,7 +113,7 @@ export function planPages(file) {
 
 export const PLAN_PRINT_CSS = `
 @page qcpplanl{size:297mm 210mm;margin:5mm}
-@page qcpplanp{size:210mm 297mm;margin:5mm}
+@page qcpplanp{size:A4 portrait;margin:0}
 .qcf-plan{display:flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box}
 .qcf-pw{position:relative;container-type:inline-size;flex:none}
 .qcf-pw img{width:100%;height:100%;display:block;object-fit:contain}
@@ -104,7 +122,8 @@ export const PLAN_PRINT_CSS = `
 .qcf-zone{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .qcf-plan-l{page:qcpplanl;width:285mm;height:197mm}
 .qcf-scope img{filter:grayscale(1);opacity:.72}
-.qcf-plan-p{page:qcpplanp;width:198mm;height:284mm}
+.qcf-plan-p{page:qcpplanp;position:relative;width:${A4_PLAN_MM.width}mm;height:${A4_PLAN_MM.height}mm;break-inside:avoid;page-break-inside:avoid}
+.qcf-plan-svg{display:block;flex:none}
 `;
 
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -120,12 +139,20 @@ export function zonesSvg(pg, polys) {
 }
 
 // Nội dung điền lên mặt bằng: { cong: 'Bả bột lớp 1 dầm trần', tang: '05', ngay: '2026-12-02' }
-export function planOverlayHtml(pg, info, zones, mono = false) {
+export function planOverlayHtml(pg, info, zones, mono = false, keep) {
   const f = pg.fields || {};
   if (!info || !pg.W || !pg.H) return '';
-  let out = info.scope ? scopeSvg(info.scope.block, info.scope, mono) : zonesSvg(pg, zones && zones[info.loai]);
+  const polys = zones && zones[info.loai];
+  let out = info.scope ? scopeSvg(info.scope.block, info.scope, mono) : zonesSvg(pg, polys);
+  if (keep) {
+    const shapes = info.scope ? scopeZones(info.scope.block, info.scope).map((z) => z.points) : (polys || []);
+    // Keep the scope legend and faded highlight area as well as strokes.
+    if (info.scope && shapes.length) keep([.072, .15, .94, .887]);
+    for (const points of shapes) for (const [x, y] of points) keep([x - .005, y - .006, x + .005, y + .006]);
+  }
   if (!f.cong && !f.ngay && !f.tvgs && !f.bce) return out;
   const cell = (b, html, widthPt, size = b.h) => {
+    keep?.([(b.x - 2) / pg.W, (b.y - 1.02 * size) / pg.H, (b.x - 2 + widthPt) / pg.W, (b.y + .33 * size) / pg.H]);
     return `<span class="qcf-pov" style="left:${pct(b.x - 2, pg.W)};top:${pct(b.y - 1.02 * size, pg.H)};width:${pct(widthPt, pg.W)};height:${pct(1.35 * size, pg.H)};font-size:${((size / pg.W) * 100).toFixed(4)}cqw;padding-left:${pct(2, pg.W)}">${html}</span>`;
   };
   if (f.cong) {
@@ -144,6 +171,7 @@ export function planOverlayHtml(pg, info, zones, mono = false) {
     base = Math.max(base, b.y + 2.6 * b.h);
     const width = Math.max(b.w + 40, String(name).length * 0.62 * size + 12);
     const left = b.x + b.w / 2 - width / 2;
+    keep?.([left / pg.W, (base - size) / pg.H, (left + width) / pg.W, (base + .35 * size) / pg.H]);
     return `<span class="qcf-pov" style="left:${pct(left, pg.W)};top:${pct(base - size, pg.H)};width:${pct(width, pg.W)};height:${pct(1.35 * size, pg.H)};font-size:${((size / pg.W) * 100).toFixed(4)}cqw;justify-content:center;background:transparent"><b>${esc(name)}</b></span>`;
   };
   out += nameCell(f.tvgs, info.tvgs) + nameCell(f.bce, info.bce);
@@ -152,16 +180,21 @@ export function planOverlayHtml(pg, info, zones, mono = false) {
   return out;
 }
 
-// Một trang mặt bằng để in: ảnh + chữ điền, co vừa khung giấy
+// Keep the whole print set in A4 portrait. Landscape images rotate together
+// with their scope, labels and signatures; all use a single uniform scale.
 export function planPrintHtml(pg, info, brk, zones) {
-  // Mọi tờ mặt bằng in trên giấy dọc (trình duyệt khoá cả bộ in theo một hướng); bản vẽ ngang được xoay 90° cho kín tờ
-  const ratio = pg.W && pg.H ? pg.W / pg.H : (pg.landscape ? 1.414 : 0.707);
-  const box = [198, 284];
-  const turn = ratio > 1;
-  const vw = turn ? box[1] : box[0]; // chiều ngang của bản vẽ trước khi xoay
-  const vh = turn ? box[0] : box[1];
-  const w = Math.min(vw, vh * ratio);
-  const h = w / ratio;
-  const rot = turn ? 'transform:rotate(-90deg);' : '';
-  return `<div class="qcf-plan qcf-plan-p${info?.scope ? ' qcf-scope' : ''}${brk ? ' qcf-brk' : ''}"><div class="qcf-pw" style="width:${w.toFixed(2)}mm;height:${h.toFixed(2)}mm;${rot}"><img src="${pg.src}">${planOverlayHtml(pg, info, zones, true)}</div></div>`;
+  const validDimensions = Number.isFinite(pg.W) && Number.isFinite(pg.H) && pg.W > 0 && pg.H > 0;
+  const W = validDimensions ? pg.W : (pg.landscape ? 297 : 210);
+  const H = validDimensions ? pg.H : (pg.landscape ? 210 : 297);
+  let bounds = pg.printBounds || [0, 0, 1, 1];
+  const overlay = planOverlayHtml(pg, info, zones, true, (rect) => { bounds = coverPrintBounds(bounds, rect); });
+  const fit = planPrintGeometry(W, H, bounds);
+  const viewportW = fit.turn ? fit.height : fit.width;
+  const viewportH = fit.turn ? fit.width : fit.height;
+  const mm = (v) => v.toFixed(3) + 'mm';
+  const value = (v) => v.toFixed(3);
+  const rotate = fit.turn ? ' transform="translate(0 ' + value(fit.width) + ') rotate(-90)"' : '';
+  // The SVG viewport is already A4-sized. A CSS-rotated wide div can make
+  // Chromium shrink every other sheet when it measures the unrotated width.
+  return `<div class="qcf-plan qcf-plan-p${info?.scope ? ' qcf-scope' : ''}${brk ? ' qcf-brk' : ''}"><svg class="qcf-plan-svg" xmlns="http://www.w3.org/2000/svg" width="${mm(viewportW)}" height="${mm(viewportH)}" viewBox="0 0 ${value(viewportW)} ${value(viewportH)}"><g${rotate}><svg width="${value(fit.width)}" height="${value(fit.height)}" overflow="hidden"><foreignObject x="${value(fit.left)}" y="${value(fit.top)}" width="${value(fit.sourceWidth)}" height="${value(fit.sourceHeight)}"><div xmlns="http://www.w3.org/1999/xhtml" class="qcf-pw" style="width:100%;height:100%"><img src="${esc(pg.src)}" alt="">${overlay}</div></foreignObject></svg></g></svg></div>`;
 }
