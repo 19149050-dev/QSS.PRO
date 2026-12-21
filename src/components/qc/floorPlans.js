@@ -47,10 +47,45 @@ async function readFields(page, base) {
   } catch (e) { return {}; }
 }
 
+// Ảnh dựng sẵn (2400px, cùng cỡ pdf.js vẫn dựng) và thông số đo từ chính pdf.js cho 3 mặt bằng có sẵn:
+// in khỏi phải dựng PDF, chỉ tải một ảnh JPEG. Đổi file PDF trong public/qc-plans thì phải xuất lại ảnh và thông số.
+const BUILT_IN_PAGES = {
+  G8: { fields: { cong: { x: 104.52, y: 69.8, w: 409.8515, h: 15.4235 }, ngay: { x: 104.52, y: 89.96, w: 220.3707, h: 15.4235 }, stopX: 596.16, tvgs: { x: 596.16, y: 66.08, w: 158.43, h: 15.4235 }, bce: { x: 824.64, y: 67.28, w: 148.1425, h: 15.4235 }, drawTop: 259.0425 }, printBounds: [0.0636, 0.0239388332351208, 0.9834833333333334, 0.9760611667648792] },
+  G9: { fields: { cong: { x: 102.48, y: 47.36, w: 409.9778, h: 15.424 }, ngay: { x: 102.48, y: 67.4, w: 220.3775, h: 15.424 }, stopX: 542.88, tvgs: { x: 542.88, y: 44.84, w: 158.4349, h: 15.424 }, bce: { x: 822.6, y: 44.84, w: 148.1471, h: 15.424 }, drawTop: 195.02625 }, printBounds: [0.0636, 0.0239388332351208, 0.9834833333333334, 0.9760611667648792] },
+  'H9-H12': { fields: { cong: { x: 103.08, y: 53, w: 405.3215, h: 15.252 }, ngay: { x: 103.08, y: 72.8, w: 217.9206, h: 15.252 }, stopX: 538.56, tvgs: { x: 538.56, y: 50.48, w: 156.6685, h: 15.252 }, bce: { x: 815.28, y: 50.48, w: 146.4955, h: 15.252 }, drawTop: 223.3125 }, printBounds: [0.06818333333333333, 0.023349558043606364, 0.9780666666666668, 0.9648649381261049] },
+};
+// Bản tải lên trong Cài đặt trùng từng byte với file có sẵn (đã so SHA-1) nên dùng chung ảnh.
+// Chỉ khớp đúng đường dẫn này: tải file khác lên sẽ có đường dẫn mới và vẫn được dựng từ PDF.
+const UPLOADED_SAME_AS = {
+  'qc-docs/KHU_5_DINH_HOA/plans/1797316221389-q737ov.pdf': 'G8',
+  'qc-docs/KHU_5_DINH_HOA/plans/1797316361991-24v4wu.pdf': 'G9',
+  'qc-docs/KHU_5_DINH_HOA/plans/1797316364587-kur2r7.pdf': 'H9-H12',
+  'qc-docs/KHU_5_DINH_HOA/plans/1797316367496-svl27w.pdf': 'H9-H12',
+};
+function builtInPages(url) {
+  const uploaded = Object.keys(UPLOADED_SAME_AS).find((p) => String(url).endsWith('/project-notes/' + p));
+  const name = uploaded ? UPLOADED_SAME_AS[uploaded] : (String(url).match(/^\/qc-plans\/(G8|G9|H9-H12)\.pdf(?:[?#].*)?$/i) || [])[1]?.toUpperCase();
+  const meta = name && BUILT_IN_PAGES[name];
+  if (!meta) return null;
+  const origin = typeof location !== 'undefined' ? location.origin : '';
+  return [{ src: origin + '/qc-plans/' + name + '.jpg', landscape: true, W: 1191, H: 842, fields: { ...meta.fields }, printBounds: [...meta.printBounds] }];
+}
+
 async function readPages(file) {
+  const ready = builtInPages(file.url);
+  if (ready) {
+    // Tải trước ảnh để trình duyệt có sẵn trong bộ nhớ đệm khi mở cửa sổ in
+    await new Promise((ok) => { const img = new Image(); img.onload = img.onerror = ok; img.src = ready[0].src; });
+    return ready;
+  }
   if (!isPdf(file)) {
     const img = new Image();
-    await new Promise((ok, fail) => { img.onload = ok; img.onerror = () => fail(new Error('không mở được ảnh')); img.src = file.url; });
+    await new Promise((ok, fail) => {
+      const timer = setTimeout(() => { img.onload = img.onerror = null; fail(new Error('Hết thời gian tải ảnh')); }, 60000);
+      img.onload = () => { clearTimeout(timer); ok(); };
+      img.onerror = () => { clearTimeout(timer); fail(new Error('không mở được ảnh')); };
+      img.src = file.url;
+    });
     const W = img.naturalWidth, H = img.naturalHeight;
     let printBounds;
     try {
@@ -66,42 +101,54 @@ async function readPages(file) {
   }
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
-  const res = await fetch(file.url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(await res.arrayBuffer()) }).promise;
-  const pages = [];
-  for (let i = 1; i <= doc.numPages; i++) {
-    const page = await doc.getPage(i);
-    const base = page.getViewport({ scale: 1 });
-    const fields = await readFields(page, base);
-    const viewport = page.getViewport({ scale: 2400 / Math.max(base.width, base.height) }); // đủ nét khi in A4
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: ctx, viewport }).promise;
-    // Tìm mép trên của bản vẽ phía dưới hai dòng xác nhận để đặt tên không đè lên bản vẽ
-    try {
-      const a = fields.tvgs, b = fields.bce;
-      if (a && b) {
-        const k = canvas.width / base.width;
-        const x0 = Math.max(0, Math.floor((a.x - 10) * k)), x1 = Math.min(canvas.width, Math.ceil((b.x + b.w + 10) * k));
-        const y0 = Math.floor((a.y + 1.6 * a.h) * k);
-        const img = ctx.getImageData(x0, y0, x1 - x0, canvas.height - y0).data;
-        const w = x1 - x0;
-        for (let y = 0; y * 4 * w < img.length; y++) {
-          let dark = 0;
-          for (let x = 0; x < w; x++) { const o = (y * w + x) * 4; if (img[o] + img[o + 1] + img[o + 2] < 330) dark++; }
-          if (dark >= 3) { fields.drawTop = (y0 + y) / k; break; }
+  const abort = new AbortController();
+  let loading;
+  const timer = setTimeout(() => {
+    abort.abort();
+    if (loading) void loading.destroy().catch(() => {});
+  }, 60000); // tab nền (đang mở cửa sổ in) bị Chrome hạ ưu tiên nên dựng PDF chậm hơn nhiều
+  try {
+    const res = await fetch(file.url, { signal: abort.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    loading = pdfjs.getDocument({ data: new Uint8Array(await res.arrayBuffer()) });
+    const doc = await loading.promise;
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const base = page.getViewport({ scale: 1 });
+      const fields = await readFields(page, base);
+      const viewport = page.getViewport({ scale: 2400 / Math.max(base.width, base.height) }); // đủ nét khi in A4
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      // Tìm mép trên của bản vẽ phía dưới hai dòng xác nhận để đặt tên không đè lên bản vẽ
+      try {
+        const a = fields.tvgs, b = fields.bce;
+        if (a && b) {
+          const k = canvas.width / base.width;
+          const x0 = Math.max(0, Math.floor((a.x - 10) * k)), x1 = Math.min(canvas.width, Math.ceil((b.x + b.w + 10) * k));
+          const y0 = Math.floor((a.y + 1.6 * a.h) * k);
+          const img = ctx.getImageData(x0, y0, x1 - x0, canvas.height - y0).data;
+          const w = x1 - x0;
+          for (let y = 0; y * 4 * w < img.length; y++) {
+            let dark = 0;
+            for (let x = 0; x < w; x++) { const o = (y * w + x) * 4; if (img[o] + img[o + 1] + img[o + 2] < 330) dark++; }
+            if (dark >= 3) { fields.drawTop = (y0 + y) / k; break; }
+          }
         }
-      }
-    } catch (e) { /* bỏ qua: dùng vị trí mặc định */ }
-    const printBounds = measuredBounds(ctx, canvas.width, canvas.height, builtInPlan(file.url));
-    pages.push({ src: canvas.toDataURL('image/jpeg', 0.9), landscape: canvas.width > canvas.height, W: base.width, H: base.height, fields, printBounds });
+      } catch (e) { /* bỏ qua: dùng vị trí mặc định */ }
+      const printBounds = measuredBounds(ctx, canvas.width, canvas.height, builtInPlan(file.url));
+      pages.push({ src: canvas.toDataURL('image/jpeg', 0.9), landscape: canvas.width > canvas.height, W: base.width, H: base.height, fields, printBounds });
+    }
+    return pages;
+  } finally {
+    clearTimeout(timer);
+    if (loading && !loading.destroyed) void loading.destroy().catch(() => {});
   }
-  return pages;
 }
 
 export function planPages(file) {
@@ -109,6 +156,21 @@ export function planPages(file) {
     CACHE.set(file.url, readPages(file).catch((e) => { CACHE.delete(file.url); throw e; }));
   }
   return CACHE.get(file.url);
+}
+
+// Dựng sẵn mặt bằng có sẵn (G8, G9, H9-H12) khi tab còn đang hiện: lúc bấm in, cửa sổ in che tab này
+// nên trình duyệt hạ ưu tiên và dựng PDF rất chậm. Đọc lần lượt từng file để không làm đơ trang.
+export function preloadBuiltInPlans(names) {
+  let stop = false;
+  const queue = [...new Set(names)].filter(Boolean);
+  const next = () => {
+    const name = queue.shift();
+    if (stop || !name) return;
+    planPages({ name: name + '.pdf', url: '/qc-plans/' + name + '.pdf', type: 'application/pdf' })
+      .catch(() => {}).finally(() => { if (!stop) setTimeout(next, 300); });
+  };
+  const start = setTimeout(next, 1500);
+  return () => { stop = true; clearTimeout(start); };
 }
 
 export const PLAN_PRINT_CSS = `
@@ -138,7 +200,16 @@ export function zonesSvg(pg, polys) {
   return `<svg class="qcf-zone" viewBox="0 0 ${pg.W} ${pg.H}" preserveAspectRatio="none"><defs><pattern id="${id}" width="20" height="20" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="20" stroke="#ff0000" stroke-width="2.6"/></pattern></defs>${polys.filter((q) => q.length > 2).map((q) => `<polygon points="${pts(q)}" fill="url(#${id})" stroke="#ff0000" stroke-width="3" stroke-linejoin="round"/>`).join('')}</svg>`;
 }
 
-// Nội dung điền lên mặt bằng: { cong: 'Bả bột lớp 1 dầm trần', tang: '05', ngay: '2026-12-02' }
+// Cùng một tiêu đề cho Preview, bản in HSQC và PDF Light xuất riêng.
+export function planCaption(info) {
+  const work = String(info?.cong || '').trim();
+  const component = String(info?.cauKien || '').trim();
+  const floor = String(info?.tang || '').trim();
+  const hasFloor = /(?:^|[\s,;(/])tầng[\s:/-]+[\p{L}\p{N}]/iu.test(component);
+  const partStartsWithWork = work && component.toLocaleLowerCase('vi').startsWith(work.toLocaleLowerCase('vi')+' ');
+  const body = [partStartsWithWork ? '' : work,component].filter(Boolean).join(' - ');
+  return [body, floor && !hasFloor ? 'Tầng '+floor : ''].filter(Boolean).join(' ');
+}
 export function planOverlayHtml(pg, info, zones, mono = false, keep) {
   const f = pg.fields || {};
   if (!info || !pg.W || !pg.H) return '';
@@ -156,9 +227,10 @@ export function planOverlayHtml(pg, info, zones, mono = false, keep) {
     return `<span class="qcf-pov" style="left:${pct(b.x - 2, pg.W)};top:${pct(b.y - 1.02 * size, pg.H)};width:${pct(widthPt, pg.W)};height:${pct(1.35 * size, pg.H)};font-size:${((size / pg.W) * 100).toFixed(4)}cqw;padding-left:${pct(2, pg.W)}">${html}</span>`;
   };
   if (f.cong) {
-    const text = `Mặt bằng nghiệm thu công tác <b>${esc(info.cong)}</b> Tầng <b>${esc(info.tang)}</b>`;
+    const caption = planCaption(info);
+    const text = `Mặt bằng nghiệm thu công tác <b>${esc(caption)}</b>`;
     const room = Math.max(f.cong.w + 4, f.stopX ? f.stopX - f.cong.x - 12 : f.cong.w + 4);
-    const approx = (`Mặt bằng nghiệm thu công tác ${info.cong} Tầng ${info.tang}`).length * 0.6 * f.cong.h + 12; // chữ đậm + khoảng cách
+    const approx = (`Mặt bằng nghiệm thu công tác ${caption}`).length * 0.6 * f.cong.h + 12; // chữ đậm + khoảng cách
     out += cell(f.cong, text, room, f.cong.h * Math.min(1, room / approx)); // dài quá thì thu chữ cho vừa, không đè lên "Xác nhận đơn vị TVGS"
   }
   // Tên người xác nhận của TVGS và BCE, đặt dưới tiêu đề tương ứng (chừa chỗ ký ở giữa)

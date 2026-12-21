@@ -4,7 +4,7 @@ import React from 'react';
 import { useStore } from '@/store/useStore';
 
 // View Components
-import DashboardView from '@/components/Views/DashboardView';
+
 import ProjectsView from '@/components/Views/ProjectsView';
 import ProjectDetailView from '@/components/Views/ProjectDetailView';
 import TeamsView from '@/components/Views/TeamsView';
@@ -25,18 +25,30 @@ import ChecklistView from '@/components/Views/ChecklistView';
 import ShopView from '@/components/Views/ShopView';
 import ApprovalView from '@/components/Views/ApprovalView';
 import QcRecordsView from '@/components/Views/QcRecordsView';
+import Btct1View from '@/components/Views/Btct1View';
+
+function QtpkLanding({ denied = false }) {
+  return (
+    <div className="p-5 md:p-8">
+      <h1 className="text-xl font-bold text-slate-900">QTPK</h1>
+      <p className="mt-2 text-sm text-slate-600">
+        {denied ? 'Tài khoản chưa có quyền xem hồ sơ QC.' : 'Bấm QTPK trong menu bên trái để mở các chức năng.'}
+      </p>
+    </div>
+  );
+}
 
 export default function RootRouter() {
   const { activeTab, currentUser } = useStore();
 
   if ((activeTab === 'qc-material' || activeTab === 'qc-quality') &&
       !['ADMIN', 'GIÁM ĐỐC'].includes(currentUser?.role) && !currentUser?.allowViewQc) {
-    return <DashboardView />;
+    return <QtpkLanding denied />;
   }
 
   switch (activeTab) {
     case 'dashboard':
-      return <DashboardView />;
+      return <QtpkLanding />;
     case 'projects':
       return <ProjectsView />;
     case 'project-detail':
@@ -77,9 +89,11 @@ export default function RootRouter() {
       return <AcceptanceView />;
     case 'checklist':
       return <ChecklistView />;
+    case 'btct1':
+      return <Btct1View />;
     case 'shop':
       return <ShopView />;
     default:
-      return <DashboardView />;
+      return <QtpkLanding />;
   }
 }

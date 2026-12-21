@@ -1,32 +1,41 @@
 'use client';
 import React, { useEffect, useMemo, useState } from 'react';
 import {recordScopeMode,scopeGroups,planZones,axisNames as g8Axes,zoneName as g8Name} from './scopeGeometry';
-import { PLAN_PRINT_CSS, planOverlayHtml, planPages } from './floorPlans';
-import { emptyScope, scopeZones, scopeSvg, planSource, exportScopePdf } from './scopeGeometry';
+import { PLAN_PRINT_CSS, planCaption, planOverlayHtml, planPages } from './floorPlans';
+import { emptyScope, scopeZones, scopeSvg, planSource, exportScopePdf, isOpenScopeZone, scopeZoneId, LIGHT_PRESETS } from './scopeGeometry';
 
 
 const btn = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40';
 const field = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
 
-export default function ScopeWorkspace({ currentId, records, block, info, onSave, onClose }) {
-  const zones = planZones(block);
-  const axisNames = block==='G8'?g8Axes:block==='G9'?g8Axes.map(x=>x.replace(/\bC/g,'D')):zones.outside.map((_,i)=>'Mặt ngoài '+(i+1));
+const canUseScope = (record, mode) => recordScopeMode(record) === mode;
+
+export default function ScopeWorkspace({ currentId, records, block, info, onSave, onClose, eligibleForScope = canUseScope }) {
   const zoneName = id => id.startsWith('outside-') ? axisNames[Number(id.slice(8))] : g8Name(id);
   const {tang:floor,cong:work,ngay:date,scope:initialScope}=info;
-  const [scope,setScope] = useState(() => initialScope || {...emptyScope(block),...(info.outside?{groups:['outside']}:{})});
   const [mode,setMode] = useState(info.loai);
+  const [drafts,setDrafts] = useState({});
+  const fallbackScope = useMemo(() => initialScope || {...emptyScope(block),...(info.outside?{groups:['outside']}:{})},[initialScope,block,info.outside]);
+  const startingScope = info.scopesByMode?.[mode] || fallbackScope;
+  const scope = drafts[mode] || startingScope;
+  const setScope = update => setDrafts(prev => ({...prev,[mode]:update(prev[mode] || startingScope)}));
+  const zones = planZones(block,mode);
+  const axisNames = block==='G8'?g8Axes:block==='G9'?g8Axes.map(x=>x.replace(/\bC/g,'D')):zones.outside.map((_,i)=>'Mặt ngoài '+(i+1));
   const [pg,setPg] = useState(null);
   const [error,setError] = useState('');
   const [mono,setMono] = useState(false);
   const [zoom,setZoom] = useState(100);
   const [editing,setEditing] = useState(false);
+  const [showAdvanced,setShowAdvanced] = useState(false);
   const [points,setPoints] = useState([]);
   const [replaceId,setReplaceId] = useState('');
   const [chosen,setChosen] = useState('');
   const [paper,setPaper] = useState('A3');
   const [busy,setBusy] = useState(false);
 
+  // Mỗi loại Light giữ một bản nháp riêng khi chuyển qua lại.
   const active = useMemo(() => ({...scope,mode,groups:scopeGroups({...scope,mode})}),[scope,mode]);
+  const presets = block ? (LIGHT_PRESETS[mode] || []).filter(p => p.groups.every(g => zones[g]?.length)) : [];
   const list = useMemo(() => scopeZones(block,active),[block,active]);
   useEffect(() => {
     let cancelled = false;
@@ -40,13 +49,24 @@ export default function ScopeWorkspace({ currentId, records, block, info, onSave
     if (editing || !id || id.startsWith('custom-')) return;
     setScope(s => ({...s,skip:(s.skip || []).includes(id) ? s.skip.filter(x => x !== id) : [...(s.skip || []),id]}));
   };
-  const group = g => setScope(s => ({...s,groups:(s.groups || []).includes(g) ? s.groups.filter(x => x !== g) : [...(s.groups || []),g]}));
+  const selectPreset = preset => {
+    setScope(prev=>({...prev,groups:[...preset.groups]}));
+    setChosen('');
+  };
+  const group = g => {
+    setScope(prev=>{
+      const groups = scopeGroups({...prev,mode});
+      return {...prev,groups:groups.includes(g) ? groups.filter(x=>x!==g) : [...groups,g]};
+    });
+    setChosen('');
+  };
   const [targets,setTargets] = useState(null);
-  const eligible = records.filter(r => recordScopeMode(r) === mode);
+  const eligible = records.filter(r => eligibleForScope(r,mode,active));
   const groupLabel = mode === 'tran' ? 'Dầm, trần' : 'Tường';
   const save = () => setTargets(eligible.some(r=>r.id===currentId) ? [currentId] : []);
+  const minPoints = replaceId && isOpenScopeZone(replaceId.split('-')[0],mode) ? 2 : 3;
   const finish = () => {
-    if (points.length < 3) return;
+    if (points.length < minPoints) return;
     setScope(s => {
       const custom = {...s.custom};
       const skip = [...(s.skip || [])];
@@ -59,7 +79,7 @@ export default function ScopeWorkspace({ currentId, records, block, info, onSave
         custom[target] = (custom[target] || []).map((p,i)=>i===at?points:p);
       } else {
         if (replaceId) return {...s,edits:{...s.edits,[replaceId]:points}};
-        custom.tuong = [...(custom.tuong || []),points];
+        custom[mode] = [...(custom[mode] || []),points];
       }
       return {...s,custom,skip};
     });
@@ -74,7 +94,10 @@ export default function ScopeWorkspace({ currentId, records, block, info, onSave
     const viewer = print ? window.open('','_blank') : null;
     setBusy(true); setError('');
     try {
-      const bytes=await exportScopePdf(block,active,{floor,work,date,tvgs:info.tvgs,bce:info.bce},paper);
+      const bytes=await exportScopePdf(block,active,{
+        floor,work,date,tvgs:info.tvgs,bce:info.bce,
+        caption:planCaption(info), titleLayout:pg?.fields,
+      },paper);
       const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
       if (viewer) viewer.location.href=url;
       else { const a=document.createElement('a'); a.href=url; a.download=block+'-T'+floor+'-'+mode+'-'+paper+'.pdf'; a.click(); }
@@ -85,23 +108,35 @@ export default function ScopeWorkspace({ currentId, records, block, info, onSave
 
   return <section className="flex min-h-0 flex-col gap-3 bg-slate-50 p-4 text-slate-900">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><div className="text-xs font-bold uppercase tracking-widest text-indigo-600">QSS · Hồ sơ nghiệm thu</div>
-      <h1 className="text-2xl font-bold">Phạm vi mặt bằng</h1></div>
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+        <div>
+          <div className="text-xs font-bold uppercase tracking-widest text-indigo-600">QSS · Hồ sơ nghiệm thu</div>
+          <h1 className="text-2xl font-bold">Phạm vi mặt bằng</h1>
+        </div>
+        <div role="group" aria-label="Loại phạm vi" className="flex shrink-0 gap-1">{[['tuong','Tường'],['tran','Light trần']].map(([m,t])=><button key={m} type="button" aria-pressed={mode===m} className={mode===m ? 'rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white' : btn} onClick={()=>{setMode(m);setChosen('');setReplaceId('');setPoints([]);setEditing(false);}}>{t}</button>)}</div>
+      </div>
       <div className="flex flex-wrap items-center gap-2">{onClose && <button className={btn} onClick={onClose}>Đóng</button>}
       <div role="group" aria-label="Khổ giấy ngang" className="flex items-center gap-1">
         {['A3','A4'].map(size=><button type="button" key={size} disabled={busy} aria-pressed={paper===size}
           className={paper===size?'rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white':btn}
           onClick={()=>setPaper(size)}>{size}</button>)}
       </div>
+      <button type="button" className={btn} disabled={editing} aria-expanded={showAdvanced} aria-controls="qc-scope-advanced"
+        onClick={()=>setShowAdvanced(open=>!open)}>{showAdvanced?'Ẩn tùy chỉnh':'Tùy chỉnh'}</button>
       <button className={btn} disabled={busy || !pg || !list.length} onClick={()=>exportPdf(true)}>In {paper}</button>
       <button className={btn} disabled={!pg || editing} onClick={save}>Lưu phạm vi</button>
       <button className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50" disabled={busy || !pg || !list.length} onClick={()=>exportPdf(false)}>{busy ? 'Đang xuất…' : 'Xuất PDF '+paper+' ngang'}</button></div>
     </header>
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="flex gap-1">{[['tuong','Tường'],['tran','Light trần']].map(([m,t])=><button key={m} className={mode===m ? 'rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white' : btn} onClick={()=>{setMode(m);setChosen('');setReplaceId('');setPoints([]);setEditing(false);}}>{t}</button>)}</div>
-    </div>
-    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
-      {block && <>{[['rooms','Căn hộ'],['hall','Hành lang'],['pkt','PKT'],['ctb','CTB'],['wc','Trần WC'],['outside','Ngoài nhà']].filter(([g])=>scopeGroups({mode,groups:[g]}).length>0).map(([g,t])=><label key={g} className="flex items-center gap-1 text-sm"><input type="checkbox" checked={(active.groups || []).includes(g)} onChange={()=>group(g)}/>{t}</label>)}
+    {presets.length > 0 && <div role="group" aria-label={mode==='tran' ? 'Bộ Light trần' : 'Bộ Light tường'} className="flex flex-wrap items-center gap-2">
+      <span className="text-sm font-semibold">Bộ Light:</span>
+      {presets.map(preset=>{
+        const selected = active.groups.length===preset.groups.length && preset.groups.every(g=>active.groups.includes(g));
+        return <button key={preset.id} type="button" disabled={editing} aria-pressed={selected} onClick={()=>selectPreset(preset)}
+          className={selected ? 'rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-40' : btn}>{preset.label}</button>;
+      })}
+    </div>}
+    {showAdvanced && <div id="qc-scope-advanced" className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+      {block && <>{[['rooms','Căn hộ'],['hall','Hành lang'],['pkt','PKT'],['ctb','CTB'],['wc','Trần WC'],['loggia','Lô gia / ban công'],['outside','Ngoài nhà']].filter(([g])=>scopeGroups({mode,groups:[g]}).length>0 && (g!=='loggia' || zones.loggia.length)).map(([g,t])=><label key={g} className="flex items-center gap-1 text-sm"><input type="checkbox" checked={active.groups.includes(g)} disabled={editing} onChange={()=>group(g)}/>{t}</label>)}
       <span className="text-xs text-slate-500">{mode==='tuong' && 'PKT gồm P. Nước và P. Điện. '}CTB gồm thang A và B. Bấm từng vùng để chọn hoặc bỏ.</span></>}
       {block && active.groups.includes('outside') && <details className="rounded-lg bg-slate-50 p-2 text-xs" style={{maxWidth:'100%'}}>
         <summary className="cursor-pointer font-semibold text-indigo-700">
@@ -116,11 +151,11 @@ export default function ScopeWorkspace({ currentId, records, block, info, onSave
         <option value="">Chọn vùng cần sửa</option>{list.map(z=><option key={z.id} value={z.id}>{zoneName(z.id)}</option>)}
       </select><button className={btn} disabled={!chosen} onClick={()=>{setReplaceId(chosen);setPoints([]);setEditing(true);}}>Vẽ lại đường bao</button></>}
       <button className={btn} onClick={()=>{setEditing(!editing);setPoints([]);setReplaceId('');}}>{editing ? 'Hủy vẽ' : 'Vẽ vùng thủ công'}</button>
-      {editing && <><button className={btn} disabled={points.length<3} onClick={finish}>Hoàn tất vùng</button><button className={btn} onClick={()=>setPoints(p=>p.slice(0,-1))}>Bỏ điểm</button></>}
+      {editing && <><button className={btn} disabled={points.length<minPoints} onClick={finish}>Hoàn tất vùng</button><button className={btn} onClick={()=>setPoints(p=>p.slice(0,-1))}>Bỏ điểm</button></>}
       {(scope.custom?.[mode] || []).length>0 && <button className={btn} onClick={()=>setScope(s=>({...s,custom:{...s.custom,[mode]:(s.custom?.[mode] || []).slice(0,-1)}}))}>Xóa vùng vẽ cuối</button>}
       <label className="ml-auto flex items-center gap-1 text-sm"><input type="checkbox" checked={mono} onChange={e=>setMono(e.target.checked)}/>Xem nét in</label>
       <button className={btn} onClick={()=>setZoom(z=>Math.max(50,z-25))}>−</button><span className="text-xs">{zoom}%</span><button className={btn} onClick={()=>setZoom(z=>Math.min(250,z+25))}>+</button>
-    </div>
+    </div>}
     <p className="text-xs text-amber-800">{block} · Tọa độ thử nghiệm, cần rà soát trước khi in.</p>
     {error && <p className="text-sm text-red-600">{error}</p>}
     <div className="min-h-64 overflow-auto rounded-xl border border-slate-300 bg-slate-200 p-3">
@@ -133,9 +168,9 @@ export default function ScopeWorkspace({ currentId, records, block, info, onSave
         <svg className="absolute inset-0 h-full w-full" viewBox="0 0 2000 1414.286" preserveAspectRatio="none" style={{pointerEvents:editing?'none':'auto'}}>
           {block && !editing && Object.keys(zones).flatMap(g=>(zones[g] || []).map((a,i)=>{
             if (!(active.groups || []).includes(g)) return null;
-            const id=g+'-'+i, p=[];
+            const id=scopeZoneId(g,i,mode), p=[];
             for(let j=0;j<a.length;j+=2) p.push((a[j]+380)+','+(a[j+1]+490));
-            const Shape=g==='outside'?'polyline':'polygon';
+            const Shape=isOpenScopeZone(g,mode)?'polyline':'polygon';
             return <Shape key={id} style={{cursor:'pointer',pointerEvents:Shape==='polyline'?'stroke':'all'}} points={scope.edits?.[id]?.map(([x,y])=>x*2000+','+y*1414.286).join(' ') || p.join(' ')} fill={Shape==="polyline"?"none":(scope.skip || []).includes(id)?'rgba(255,150,0,.12)':'transparent'} stroke={scope.skip.includes(id)?"#f59e0b55":"transparent"} strokeWidth="9" onClick={e=>{e.stopPropagation();toggle(id);}}><title>{zoneName(id)}</title></Shape>;
           }))}
           {points.length>0 && <polyline points={points.map(([x,y])=>x*2000+','+y*1414.286).join(' ')} fill="rgba(0,100,255,.1)" stroke="#2563eb" strokeWidth="3"/>}

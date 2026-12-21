@@ -13,14 +13,17 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS, SETTINGS_FIELDS, LIST_DEFS, MATERIAL_COLUMNS, QUALITY_COLUMNS, FORM_TABS,
-  mergeLists, computeRows, newRow, fmtDMY, addDays, groupMembers, groupFormIds, groupFormRow
+  mergeLists, completeMasticPairs, computeRows, masticPackageFor, cauKienPart, newRow, fmtDMY, addDays, groupMembers, groupFormRow, masticAcceptanceDate, MASTIC_PACKAGES, isSingleMasticPackage, masticPackageModes, masticDossierFormIds, makeMasticPackageRows, withQcBceSigner
 } from '@/components/qc/qcConfig';
 import SunsetRecords from '@/components/qc/SunsetRecords';
+import { summarizeQcFloors } from '@/components/qc/qcFloorSummary.mjs';
 import { SUNSET, sunsetSettings, sunsetLists, sunsetFields, sunsetLabel } from '@/components/qc/sunset';
 import ScopeWorkspace from '@/components/qc/ScopeWorkspace';
-import { defaultScope, recordScopeMode, scopeKey } from '@/components/qc/scopeGeometry';
+import { defaultScope, recordScopeMode, scopeKey, emptyScope, LIGHT_PRESETS } from '@/components/qc/scopeGeometry';
 import QcForm, { QC_FORM_CSS, formPageCount } from '@/components/qc/QcForms';
-import { planFilesFor, planPages, planOverlayHtml, planPrintHtml, zonesSvg, PLAN_PRINT_CSS } from '@/components/qc/floorPlans';
+import { layerText, normalizeMasticWording, hasQcInspectionDate, QC_TIME_PLACEHOLDER } from '@/components/qc/formEngine';
+import { planFilesFor, planPages, preloadBuiltInPlans, planOverlayHtml, planPrintHtml, zonesSvg, PLAN_PRINT_CSS } from '@/components/qc/floorPlans';
+import { preparePrintPlans } from '@/components/qc/printPlanBatch';
 
 const TABLE = 'qc_sheets';
 
@@ -469,13 +472,27 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
   const dirty = useRef({ rows: false, settings: false });
   const timer = useRef(null);
   const latest = useRef({});
+  const floorSummaryRef = useRef(null);
 
   const lists = useMemo(() => mergeLists(sunset ? {...sunsetLists,...listsRaw} : listsRaw), [listsRaw]);
+  const splitMastic = !sunset && kind === 'quality' && selectedProject === 'KHU 5 ĐỊNH HÒA';
+  const rowSettings = useMemo(() => ({...settings,masticPackagesEnabled:splitMastic}), [settings,splitMastic]);
+  const pairedRows = useMemo(() => !sunset && kind === 'quality'
+    ? completeMasticPairs(rows, lists, rowSettings) : rows, [rows, kind, lists, rowSettings, sunset]);
   const computed = useMemo(() => {
-    const result = computeRows(kind, rows, lists, sunset && !settings.codePrefix ? {...settings,codePrefix:'ST47'} : settings);
+    const result = computeRows(kind, pairedRows, lists, sunset && !rowSettings.codePrefix ? {...rowSettings,codePrefix:'ST47'} : rowSettings);
     return sunset && kind === 'quality' ? result.map(r => ({...r, ngayKiemTra:addDays(r.ngayNghiemThu, -1)})) : result;
-  }, [kind, rows, lists, settings, sunset]);
+  }, [kind, pairedRows, lists, rowSettings, sunset]);
   latest.current = { rows, settings, listsRaw, plans, project: selectedProject };
+
+  // Dựng sẵn mặt bằng của các khối đang có để lúc in không bị hết thời gian
+  const planBlocks = useMemo(() => [...new Set(rows.map(r => String(r.khoi || '').trim().toUpperCase())
+    .filter(b => /^(G8|G9|H\d+)$/.test(b)).map(b => b.startsWith('H') ? 'H9-H12' : b))].sort().join(','),
+  [rows]);
+  useEffect(() => {
+    if (sunset || kind !== 'quality' || loading || !planBlocks) return;
+    return preloadBuiltInPlans(planBlocks.split(','));
+  }, [planBlocks, kind, loading, sunset]);
 
   // Điền gần hết bảng thì tự thêm dòng trống ở cuối
   useEffect(() => {
@@ -546,10 +563,22 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
   };
   useEffect(() => () => { clearTimeout(timer.current); flush(); }, []); // lưu nốt khi rời trang
 
-  const updateRows = (fn) => { setRows((prev) => fn(prev)); scheduleSave('rows'); };
+  const updateRows = (fn) => { setRows((prev) => fn(prev === rows ? pairedRows : prev)); scheduleSave('rows'); };
   const setCell = (id, key, value) => updateRows((prev) => prev.map((r) => (r.id === id ? { ...r, [key]: value } : r)));
   const setChecks = (id, checks) => updateRows((prev) => prev.map((r) => (r.id === id ? { ...r, checks } : r)));
   const addRows = (n = 1) => updateRows((prev) => [...prev, ...blankRows(kind, n)]);
+  const addMasticPackage = (key) => {
+    const outside=key==='loggia'||key==='outside';
+    const work=(lists.congTac || []).find(({name})=>/mastic|bả bột/i.test(name || '') &&
+      (outside ? /ngoài nhà/i.test(name) : /trong nhà/i.test(name)))?.name || '';
+    const next=makeMasticPackageRows(key,work);
+    if (!next.length) return;
+    setSearch('');
+    updateRows(prev=>{
+      const at=prev.reduce((i,r,k)=>rowHasData(r)||r.masticPackage?k+1:i,0);
+      return [...prev.slice(0,at),...next,...prev.slice(at)];
+    });
+  };
   const insertAfter = (id) => updateRows((prev) => {
     const i = prev.findIndex((r) => r.id === id);
     const next = [...prev];
@@ -628,8 +657,14 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
   const allFilled = computed.filter((r) => r.soPhieu);
   const filledRows = allFilled.filter((r) => !r.groupId || r.groupId === r.id).sort((x, y) => Number(isPrinted(x)) - Number(isPrinted(y)));
   const groupOf = (row) => (!sunset && kind === 'quality' ? groupMembers(allFilled, row) : null);
-  const formRow = (row, formId) => { const g = groupOf(row); return (g && groupFormRow(g, formId)) || row; };
-  const groupLabel = (row) => { const g = groupOf(row); return !g ? '' : g.tran && g.tuong ? ' · trần + tường' : g.tran ? ' · trần' : ' · tường'; };
+  const bcePrintRow = row => withQcBceSigner(selectedProject,kind,row);
+  const formRow = (row, formId) => {
+    const g = groupOf(row);
+    if (g) return bcePrintRow(groupFormRow(g,formId) || row);
+    if (isSingleMasticPackage(row) && formId !== 'mastic' && !row.ngayKiemTra) return bcePrintRow({...row,ngayNghiemThu:''});
+    return bcePrintRow(row);
+  };
+  const groupLabel = (row) => { if (isSingleMasticPackage(row)) return ' · '+MASTIC_PACKAGES[row.masticDossier].label; const g = groupOf(row); return !g ? '' : g.tran && g.tuong ? ' · trần + tường' : g.tran ? ' · trần' : ' · tường'; };
   const currentFormRow = filledRows.find((r) => r.id === selectedRowId) || filledRows[0] || null;
   const formIdx = currentFormRow ? filledRows.indexOf(currentFormRow) : -1;
   // Chọn đợt để in (hồ sơ vật liệu theo cột Đợt, IPC chỉ để ghi chú; hồ sơ chất lượng vẫn theo IPC)
@@ -654,18 +689,20 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
     // mở cửa sổ ngay (tránh bị chặn popup) rồi mới đọc mặt bằng
     const w = window.open('', '_blank');
     if (!w) { alert('Trình duyệt đã chặn cửa sổ in. Hãy cho phép popup cho trang này.'); return; }
-    const planByUrl = new Map();
-    const failed = [];
+    let planByUrl = new Map(), failed = [], disposePlans = () => {};
     if (withPlans && kind === 'quality' && !sunset) {
-      w.document.write('<p style="font-family:sans-serif;padding:24px">Đang chuẩn bị mặt bằng phạm vi...</p>');
-      for (const r of rowsToPrint) {
-        for (const f of (formIds || formIdsFor(r)).filter(isLayerForm).flatMap((id) => filesForRow(formRow(r, id)))) {
-          if (planByUrl.has(f.url)) continue;
-          try { planByUrl.set(f.url, await planPages(f)); }
-          catch (err) { planByUrl.set(f.url, []); failed.push(f.name); }
-        }
+      const files = rowsToPrint.flatMap(r => (formIds || formIdsFor(r)).filter(isLayerForm).flatMap(id => filesForForm(r, id)));
+      if (files.some(f => f?.url)) {
+        w.document.write('<p id="qc-print-progress" style="font-family:sans-serif;padding:24px">Đang chuẩn bị mặt bằng phạm vi...</p>');
+        w.document.close();
+        const progress = w.document.getElementById('qc-print-progress');
+        const result = await preparePrintPlans(files, planPages, {
+          onProgress: (done, count) => { if (!w.closed && progress) progress.textContent = 'Đang chuẩn bị mặt bằng phạm vi… ' + done + '/' + count; },
+        });
+        ({ byUrl: planByUrl, failed, dispose: disposePlans } = result);
       }
     }
+    if (w.closed) { disposePlans(); return; }
     rowsToPrint.forEach((r) => (formIds || formIdsFor(r)).filter((formId) => formId !== 'catalog' || label.startsWith('DANHMUCHSNT')).forEach((formId) => {
       // Hai phiếu liền nhau cùng mẫu dùng chung trang có tên nên phải tự ngắt,
       // ngắt ngay trên phiếu sau (chèn thẻ ngắt riêng sẽ sinh trang trắng).
@@ -676,16 +713,21 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
       prevFormId = formId;
       // Mỗi phiếu kiểm tra (lớp 1, lớp 2...) đi kèm một tờ mặt bằng ngay sau nó
       if (!withPlans || sunset || kind !== 'quality' || !isLayerForm(formId)) return;
-      filesForRow(fr).forEach((f) => (planByUrl.get(f.url) || []).forEach((pg) => {
-        html += planPrintHtml(pg, planInfo(fr, formId), prevFormId === 'plan', f.zones); // hai tờ mặt bằng liền nhau thì tự ngắt trang
+      filesForForm(r,formId).forEach((f) => (planByUrl.get(f.url) || []).forEach((pg) => {
+        html += planPrintHtml(pg, planInfo(fr, formId, f), prevFormId === 'plan', f.zones); // hai tờ mặt bằng liền nhau thì tự ngắt trang
         prevFormId = 'plan';
       }));
     }));
-    if (failed.length) alert(`Không đọc được mặt bằng: ${failed.join(', ')}. Bộ in sẽ thiếu các file này.`);
+    const safeLabel = value => String(value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const printNotice = failed.length
+      ? '<div class="qcf-print-notice">Không tải được mặt bằng: ' + failed.map(safeLabel).join(', ') + '. Bản in dưới đây thiếu các tờ này. <button onclick="window.print()">In phần đã tải</button></div>'
+      : '';
     w.document.open();
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${label} - ${selectedProject}</title>
-      <style>${QC_FORM_CSS}@page{size:A4 portrait;margin:0}body{margin:0;background:#fff}.qcf-brk{break-before:page;page-break-before:always}${PLAN_PRINT_CSS}</style></head>
-      <body>${html}<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`);
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${safeLabel(label)} - ${safeLabel(selectedProject)}</title>
+      <style>${QC_FORM_CSS}@page{size:A4 portrait;margin:0}body{margin:0;background:#fff}.qcf-brk{break-before:page;page-break-before:always}.qcf-print-notice{padding:14px 18px;background:#fff3cd;font:14px Arial;color:#694a00}@media print{.qcf-print-notice{display:none}}${PLAN_PRINT_CSS}</style></head>
+      <body>${printNotice}${html}${failed.length ? '' : '<script>window.onload=function(){requestAnimationFrame(function(){window.print()})}</' + 'script>'}</body></html>`);
+    // Keep URLs valid for reprinting this popup, and free them when it closes.
+    w.addEventListener('pagehide', disposePlans, { once: true });
     w.document.close();
   };
   const formTabs = sunset ? [
@@ -693,8 +735,8 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
     { id: 'mastic1', label: 'Bả lớp 1' }, { id: 'mastic2', label: 'Bả lớp 2' },
     { id: 'sonLot', label: 'Sơn lót' }, { id: 'sonPhu1', label: 'Sơn phủ lớp 1' },
     { id: 'sonPhu2', label: 'Sơn phủ lớp 2' }
-  ] : FORM_TABS[kind];
-  const allFormIds = formTabs.map((f) => f.id);
+  ] : FORM_TABS[kind].filter(f=>f.id!=='mastic' || splitMastic);
+  const allFormIds = formTabs.map((f) => f.id).filter(id=>id!=='mastic');
   // Phiếu kiểm tra từng lớp (mastic, sơn lót, sơn phủ) — mỗi phiếu kèm một tờ mặt bằng
   const isLayerForm = (id) => /^(mastic|sonLot|sonPhu)/.test(id);
   // Chữ điền lên mặt bằng: công tác (theo lớp của phiếu), tầng, ngày nghiệm thu của dòng
@@ -704,32 +746,51 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
     if (blocks.every(b=>/^H(?:9|10|11|12)$/.test(b))) return blocks[0];
     return blocks.length===1 && ['G8','G9','H9-H12'].includes(blocks[0]) ? blocks[0] : '';
   };
-  const rowScope = row => {
-    if (sunset) return undefined;
+  const presetFor = (row,mode) => row?.masticDossier && LIGHT_PRESETS[mode]?.find(p=>p.id===row.masticDossier);
+  const rowScope = (row, requestedMode) => {
+    if (sunset) return;
     const saved = settings.scopeSelections || {};
+    const mode = requestedMode || masticPackageModes(row)[0] || recordScopeMode(row);
+    const byMode = mode && saved['record:'+row.id+':'+mode];
     const legacy = saved[scopeKey(row.khoi,row.tang,row.tenCongViec)];
-    const scope = saved['record:'+row.id] || saved[rowScopeKey(row)] || (legacy?.mode === (/trần|dầm/i.test(row.cauKien) ? 'tran':'tuong') ? legacy : undefined);
+    const old = saved['record:'+row.id] || saved[rowScopeKey(row)] || legacy;
     const block = recordBlock(row);
-    if (scope && scope.block === block) return scope;
+    const preset = presetFor(row,mode);
+    if (byMode?.block === block && byMode.mode===mode) return byMode;
+    if (old?.block === block && (!mode || old.mode===mode)) {
+      if (!preset) return old;
+      const groups=(old.groups || []).filter(g=>preset.groups.includes(g));
+      return {...old,groups:groups.length?groups:[...preset.groups]};
+    }
     if (kind !== 'quality' || planFilesFor(plans,row).some(f=>f.zones?.tuong?.length || f.zones?.tran?.length || !/^(G8|G9|H9-H12)-MB-T2-20-MAU-NT\.pdf$/i.test(f.name))) return;
+    if (preset && block) return {...emptyScope(block),mode,groups:[...preset.groups]};
     return defaultScope(selectedProject,row,block);
   };
-  const filesForRow = row => {
+  const filesForRow = (row,mode) => {
     if (sunset) return [];
-    const scope = rowScope(row);
-    if (!scope) return planFilesFor(plans, row);
+    const scope = rowScope(row,mode);
+    if (!scope) return planFilesFor(plans,row);
     const block = scope.block;
     const name = block.startsWith('H') ? 'H9-H12' : block;
     return [{ name: name + '.pdf', url: '/qc-plans/' + name + '.pdf', type: 'application/pdf', scope }];
   };
-  const planInfo = (row, formId) => {
+  const filesForForm = (row,id) => {
+    const record=formRow(row,id);
+    const modes=id==='mastic' ? masticPackageModes(record) : [];
+    return modes.length ? modes.flatMap(mode=>filesForRow(record,mode).map(file=>({...file,lightMode:mode}))) : filesForRow(record);
+  };
+  const planInfo = (row, formId, file) => {
     const n = (String(formId).match(/([12])$/) || [])[1];
     const ck = String(row.cauKien || '').toLowerCase();
-    const vi = /dầm|trần/.test(ck) ? 'dầm trần' : /tường/.test(ck) ? 'tường' : '';
+    const vi = file?.lightMode === 'tuong' ? 'tường' : file?.lightMode === 'tran' ? 'dầm trần' : /dầm|trần/.test(ck) ? 'dầm trần' : /tường/.test(ck) ? 'tường' : '';
     const nameTxt = `${row.tenCongViec || ''} ${row.cauKien || ''}`.toLowerCase();
-    const viec = /mastic|bả|bã/.test(nameTxt) ? 'Bả bột' : /lót/.test(nameTxt) ? 'Sơn lót' : /phủ/.test(nameTxt) ? 'Sơn phủ' : 'Thi công sơn';
-    const cong = [viec, vi].filter(Boolean).join(' ');
-    return { cong, outside:/ngoài nhà/i.test(nameTxt), scope: rowScope(row), loai: rowScope(row)?.mode || (/dầm|trần/.test(ck || nameTxt) ? 'tran' : 'tuong'), tang: row.tang || '', ngay: row.ngayNghiemThu || '', tvgs: row.tvgs || '', bce: row.bce || '' };
+    const viec = /mastic|bả|bã/.test(nameTxt) ? 'Bả mastic' : /lót/.test(nameTxt) ? 'Sơn lót' : /phủ/.test(nameTxt) ? 'Sơn phủ' : 'Thi công sơn';
+    const lightArea = file?.lightMode && row.masticDossier ? ({common:'khu vực chung',loggia:'lô gia',outside:'ngoài nhà'})[row.masticDossier] : '';
+    const original = String(row.cauKien || '').trim();
+    const cauKien = normalizeMasticWording(n && original ? layerText(original,n) : original)
+      || [vi,lightArea].filter(Boolean).join(' ');
+    const scope = file?.scope || rowScope(row,file?.lightMode);
+    return { cong:viec, cauKien, outside:/ngoài nhà/i.test(nameTxt), scope, loai: file?.lightMode || scope?.mode || (/dầm|trần/.test(ck || nameTxt) ? 'tran' : 'tuong'), tang: row.tang || '', ngay: row.ngayKiemTra || '', tvgs: row.tvgs || '', bce: bcePrintRow(row).bce || '' };
   };
   // Bộ phiếu theo nội dung Cấu kiện: PYC, BBNT + bả mastic / sơn lót / sơn phủ (không nhận ra thì in đủ).
   // Mastic và sơn phủ tách theo lớp: "lớp 1-2" → cả hai, "lớp 1" → chỉ lớp 1; không ghi lớp → cả hai.
@@ -751,8 +812,8 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
       return ['pyc', 'bbnt', ...allFormIds.filter((id) => ids.includes(id))];
     }
     if (kind !== 'quality' || !row) return allFormIds;
-    const g = groupOf(row);
-    if (g) return groupFormIds(g);
+    const dossierForms=masticDossierFormIds(row,groupOf(row));
+    if (dossierForms) return dossierForms;
     const t = `${row.cauKien || ''} ${row.tenCongViec || ''}`.toLowerCase();
     const m = String(row.cauKien || '').toLowerCase().match(/l[ớo]p\s*((?:\d\s*(?:[-–,&+]|và)?\s*)+)/);
     const found = ['1', '2'].filter((n) => m && m[1].includes(n));
@@ -777,13 +838,15 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
       if (sunset && col.key === 'tinhTrang') return {...col, label:'Bên giao thầu', key:'daiDienGiaoThau', type:'text'};
       return col.key === 'tenVatLieu' ? {...col,w:vlWidth} : sunset ? {...col,label:sunsetLabel(col.label)} : col;
     })
-    .flatMap(col => sunset && col.key === 'daiDienGiaoThau'
+    .flatMap(col => splitMastic && col.key === 'cauKien' ? [col,{key:'masticPackage',label:'Bộ HSQC',type:'masticPackage',w:154}] : sunset && col.key === 'daiDienGiaoThau'
       ? [col,{key:'daiDienQLDA',label:'Ban QLDA',type:'text',w:140}] : [col]);
   const Icon = meta.icon;
   const visibleRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return computed;
-    return computed.filter((r) => Object.values(r).some((v) => typeof v === 'string' && v.toLowerCase().includes(q)));
+    const matches = computed.filter(r => Object.values(r).some(v => typeof v === 'string' && v.toLowerCase().includes(q)));
+    const ids = new Set(matches.map(r => r.groupId || r.id));
+    return computed.filter(r => ids.has(r.groupId || r.id));
   }, [computed, search]);
 
   // Giống Sheet: mỗi bộ trần + tường có một dòng đầu (chỉ xem) mang số phiếu, khối, tầng, cấu kiện gộp;
@@ -798,7 +861,10 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
       done.add(r.groupId);
       const members = visibleRows.filter((x) => x.groupId === r.groupId).sort((a, b) => Number(a.part === 'tuong') - Number(b.part === 'tuong'));
       const g = { tran: members.find((x) => x.part === 'tran') || null, tuong: members.find((x) => x.part === 'tuong') || null };
-      out.push({ ...groupFormRow(g, 'pyc'), id: `group:${r.groupId}`, stt: '', groupHead: true }, ...members.map((m) => ({ ...m, groupSub: true })));
+      const acceptanceDate = masticAcceptanceDate(g);
+      const acceptancePending = !acceptanceDate;
+      out.push({ ...groupFormRow(g, 'pyc'), id: `group:${r.groupId}`, stt: '', groupHead: true, acceptancePending },
+        ...members.map((m) => ({ ...m, ngayNghiemThu: acceptanceDate, groupSub: true, acceptancePending })));
     }
     return out;
   }, [visibleRows, sunset, kind]);
@@ -807,10 +873,36 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
   // ===== Ô nhập trong bảng =====
   const renderCell = (col, r) => {
     const v = r[col.key] ?? '';
+    if (col.key === 'bce' && !sunset && (r.tenCongViec || r.groupHead || r.groupSub)) {
+      const signerRow = bcePrintRow(r);
+      if (signerRow !== r) {
+        return <div className="px-1.5 py-1 text-[12px] whitespace-normal break-words" title={signerRow.bce}>{signerRow.bce}</div>;
+      }
+    }
+    if (kind==='quality' && !sunset && (r.tenCongViec || r.groupHead || r.groupSub)
+      && (col.key==='batDau' || col.key==='ketThuc') && !hasQcInspectionDate(r.ngayKiemTra)) {
+      return <div className="px-1.5 py-1 text-[12px] whitespace-nowrap">{QC_TIME_PLACEHOLDER}</div>;
+    }
+    if (col.key === 'ngayNghiemThu' && (r.groupHead || r.groupSub)) {
+      if (r.groupSub || r.acceptancePending) return null;
+      return <div className="px-1.5 py-1 text-[12px] whitespace-nowrap" title="Lấy ngày kiểm tra muộn hơn của trần và tường">{fmtDMY(v)}</div>;
+    }
+    if (col.type === 'masticPackage') {
+      const label = MASTIC_PACKAGES[r.masticPackage || r.masticDossier]?.label;
+      if (r.groupHead) return label ? <span className="px-1.5 py-1 inline-block text-xs">{label}</span> : null;
+      if (!label || r.groupSub) return null;
+      return <select aria-label="Bộ hồ sơ nghiệm thu" className="w-full bg-transparent px-1.5 py-1 text-xs" value={r.masticPackage || ''}
+        onChange={e=>setCell(r.id,'masticPackage',e.target.value)}>
+        <option value="">{label} (tự nhận dạng)</option>
+        {Object.entries(MASTIC_PACKAGES).map(([id,p])=><option key={id} value={id}>{p.label}</option>)}
+      </select>;
+    }
     if (r.groupHead) {
       if (!GROUP_HEAD_KEYS.has(col.key)) return null;
       return <div className="px-1.5 py-1 text-[12px] whitespace-pre-wrap">{col.type === 'date' ? fmtDMY(v) : String(v)}</div>;
     }
+    if (r.groupSub && !r.ngayKiemTra && col.key === 'soPhieu')
+      return <span style={{fontStyle:'italic',fontWeight:400,fontSize:12,opacity:.76,padding:'6px 8px',display:'block'}}>Chưa nghiệm thu</span>;
     if (r.groupSub && ['soPhieu', 'bbnt', 'checklist'].includes(col.key)) return null;
     if (col.type === 'files') {
       return <FilesCell files={r[col.key] || []} title={col.title || col.label} folder={`qc-docs/${safeSeg(selectedProject)}/${kind}/${r.id}`} onChange={(next) => setCell(r.id, col.key, next)} />;
@@ -864,7 +956,7 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
   // Phạm vi mặt bằng: đang xem checklist .2 thì sửa phạm vi dòng tường, còn lại theo dòng đang chọn
   const scopeRow = currentFormRow && isLayerForm(tab) ? formRow(currentFormRow, tab) : currentFormRow;
   const isHsqc = tab === 'hsqc'; // HSQC = tổng cả bộ phiếu 1-2-3 của dòng đang chọn
-  const isFormTab = isHsqc || FORM_TABS[kind].some((f) => f.id === tab);
+  const isFormTab = isHsqc || formTabs.some((f) => f.id === tab);
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -918,7 +1010,15 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
         </div>
       )}
 
-      <QcToolbar inputLabel={meta.inputLabel} sunset={sunset} forms={formTabs} {...{tab,setTab,search,setSearch,projects,selectedProject}} setActiveProject={name=>{flush();setActiveProject(name)}}>
+      <QcToolbar inputLabel={meta.inputLabel} sunset={sunset} showFloorSummary={kind === 'quality'} forms={formTabs} {...{tab,setTab,search,setSearch,projects,selectedProject}} setActiveProject={name=>{flush();setActiveProject(name)}}>
+          {kind === 'quality' && tab === 'floor-summary' && (
+            <button type="button" title="Mở bản in A4; chọn Lưu dưới dạng PDF"
+              disabled={loading || !selectedProject || saveState === 'missing' || saveState === 'error'}
+              onClick={() => exportQcFloorPdf(floorSummaryRef.current, selectedProject)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 whitespace-nowrap disabled:opacity-50">
+              <Printer className="h-4 w-4" aria-hidden="true" />Xuất PDF
+            </button>
+          )}
           {kind === 'material' && (
             <>
               <input ref={slipInputRef} type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={onUploadSlips} />
@@ -947,10 +1047,19 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
           <div className="flex items-center justify-center py-20 text-slate-500 gap-2"><Loader2 className="w-5 h-5 animate-spin" />Đang tải...</div>
         ) : !selectedProject ? (
           <div className="text-center py-20 text-slate-500">Chưa có công trình nào.</div>
-        ) : tab === 'input' ? (
+        ) : tab === 'floor-summary' && kind === 'quality' ? (<QcFloorSummary summaryRef={floorSummaryRef} rows={rows} floorList={lists.tang} splitMastic={splitMastic} />) : tab === 'input' ? (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col min-h-0">
+            {splitMastic && <div className="flex items-center gap-3 px-3 py-2 text-xs border-b border-slate-200">
+              <select aria-label="Thêm dòng theo bộ HSQC" className="border border-indigo-300 rounded-lg bg-white p-1.5 font-semibold text-indigo-700" value=""
+                onChange={e=>addMasticPackage(e.target.value)}>
+                <option value="">+ Thêm dòng theo bộ HSQC</option>
+                {Object.entries(MASTIC_PACKAGES).map(([id,p])=><option key={id} value={id}>{p.label}</option>)}
+              </select>
+              <span className="text-slate-600">Chọn khối, tầng và nhập ngày kiểm tra cho các dòng mới.</span>
+            </div>}
             <div className="overflow-auto max-h-[calc(100vh-260px)]">
-              <table className="border-collapse text-slate-800" style={{ minWidth: visibleCols.reduce((a, c) => a + c.w, 70) }}>
+              <style>{`@media screen {td[data-qc-acceptance-pending="yes"], tr[data-qc-pending="yes"] > td {background:#e5e7eb!important;color:#64748b!important} tr[data-qc-pending="yes"] :is(input,select,textarea,button) {background-color:transparent!important;color:#64748b!important}}`}</style>
+                  <table className="border-collapse text-slate-800" style={{ minWidth: visibleCols.reduce((a, c) => a + c.w, 70) }}>
                 <thead className="sticky top-0 z-20">
                   <tr>
                     {visibleCols.map((c) => (
@@ -964,9 +1073,9 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
                     // Hồ sơ vật liệu: đã xuất / đã ký là chốt sổ, làm xám cả dòng
                     const closed = kind === 'material' && ['Đang xuất', 'Đã ký'].includes(r.giaoHoSo);
                     return (
-                    <tr key={r.id} className={`group hover:bg-indigo-50/40${r.groupHead ? ' font-medium' : ''}`} title={r.groupHead ? 'Dòng đầu bộ hồ sơ (tự tính từ dòng trần và tường bên dưới)' : undefined}>
+                    <tr key={r.id} data-qc-pending={r.groupSub && !r.ngayKiemTra ? "yes" : undefined} className={`group hover:bg-indigo-50/40${r.groupHead ? ' font-medium' : ''}`} title={r.groupHead ? 'Dòng đầu bộ hồ sơ (tự tính từ dòng trần và tường bên dưới)' : undefined}>
                       {visibleCols.map((c) => (
-                        <td key={c.key} className={`border ${closed ? 'border-slate-400' : 'border-slate-300'} align-top p-0 ${closed ? 'bg-slate-300' : c.type === 'computed' || c.type === 'stt' ? 'bg-orange-100/70' : 'bg-white'} ${c.key === 'stt' ? 'text-right' : ''}`}>
+                        <td key={c.key} data-qc-acceptance-pending={c.key === 'ngayNghiemThu' && r.acceptancePending ? 'yes' : undefined} title={c.key === 'ngayNghiemThu' && r.acceptancePending ? 'Chưa đủ ngày kiểm tra trần và tường' : undefined} className={`border ${closed ? 'border-slate-400' : 'border-slate-300'} align-top p-0 ${closed ? 'bg-slate-300' : c.type === 'computed' || c.type === 'stt' ? 'bg-orange-100/70' : 'bg-white'} ${c.key === 'stt' ? 'text-right' : ''}`}>
                           {renderCell(c, r)}
                         </td>
                       ))}
@@ -1005,7 +1114,7 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
               <select value={currentFormRow?.id || ''} onChange={(e) => setSelectedRowId(e.target.value)} className="px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold max-w-[520px] focus:outline-none focus:ring-2 focus:ring-indigo-400">
                 {filledRows.length === 0 && <option value="">Chưa có dòng nào được nhập</option>}
                 {filledRows.map((r) => (
-                  <option key={r.id} value={r.id}>{r.stt} · {r[meta.mainField]}{kind === 'quality' ? ` · ${r.khoi || ''} T${r.tang || ''}${groupLabel(r)}` : ` · đợt ${r.dot}`} · NT {fmtDMY(r.ngayNghiemThu) || '—'} · {r.ipc || 'chưa có IPC'}{isPrinted(r) ? ' · Đã in' : ''}</option>
+                  <option key={r.id} value={r.id}>{r.stt} · {r[meta.mainField]}{kind === 'quality' ? ` · ${r.khoi || ''} T${r.tang || ''}${groupLabel(r)}` : ` · đợt ${r.dot}`} · NT {fmtDMY(r.groupId && !sunset && kind === 'quality' ? masticAcceptanceDate(groupOf(r)) : r.ngayNghiemThu) || '—'} · {r.ipc || 'chưa có IPC'}{isPrinted(r) ? ' · Đã in' : ''}</option>
                 ))}
               </select>
               <button type="button" disabled={formIdx < 0 || formIdx >= filledRows.length - 1} onClick={() => setSelectedRowId(filledRows[formIdx + 1].id)} className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40"><ChevronRight className="w-4 h-4" /></button>
@@ -1050,7 +1159,7 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
                             </div>
                           </div>
                         )}
-                        {kind === 'quality' && !sunset && isLayerForm(f.id) && filesForRow(formRow(currentFormRow, f.id)).map((pf) => <PlanPages key={`${f.id}-${pf.path}`} file={pf} info={planInfo(formRow(currentFormRow, f.id), f.id)} />)}
+                        {kind === 'quality' && !sunset && isLayerForm(f.id) && filesForForm(currentFormRow, f.id).map((pf,i) => <PlanPages key={`${f.id}-${pf.url}-${pf.lightMode || i}`} file={pf} info={planInfo(formRow(currentFormRow, f.id), f.id,pf)} />)}
                       </React.Fragment>
                     ))}
                     {kind === 'quality' && !sunset && !filesForRow(currentFormRow).length && (
@@ -1177,13 +1286,22 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
           <div className="mx-auto max-w-[1600px] rounded-xl bg-slate-50 shadow-xl">
             <ScopeWorkspace currentId={scopeRow.id}
               records={allFilled.filter(r => recordBlock(r) === recordBlock(currentFormRow))}
-              key={scopeRow.id} block={recordBlock(currentFormRow)} info={planInfo(scopeRow,tab)}
+              key={scopeRow.id} block={recordBlock(currentFormRow)} info={{
+                ...planInfo(scopeRow,tab),
+                scopesByMode:Object.fromEntries(masticPackageModes(scopeRow).map(mode=>[mode,rowScope(scopeRow,mode)]))
+              }}
+              eligibleForScope={(r,mode)=>(
+                isSingleMasticPackage(scopeRow) ? r.masticDossier===scopeRow.masticDossier && masticPackageModes(r).includes(mode)
+                  : !isSingleMasticPackage(r) && recordScopeMode(r)===mode
+              )}
               onClose={() => setScopeOpen(false)}
               onSave={(value, ids) => {
-                const selected = allFilled.filter(r => ids.includes(r.id) && recordBlock(r) === value.block && recordScopeMode(r) === value.mode);
+                const selected = allFilled.filter(r => ids.includes(r.id) && recordBlock(r) === value.block &&
+                  (isSingleMasticPackage(scopeRow) ? r.masticDossier===scopeRow.masticDossier && masticPackageModes(r).includes(value.mode)
+                    : !isSingleMasticPackage(r) && recordScopeMode(r)===value.mode));
                 if (!selected.length || selected.length !== ids.length) return;
                 const next = {...settings.scopeSelections};
-                for (const r of selected) next['record:'+r.id] = value;
+                for (const r of selected) next['record:'+r.id+':'+value.mode] = value;
                 updateSettings('scopeSelections', next);
                 setScopeOpen(false);
               }} />
@@ -1193,8 +1311,154 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
   );
 }
 
-function QcToolbar({inputLabel,sunset,forms,tab,setTab,search,setSearch,projects,selectedProject,setActiveProject,disabled,children}){
-  const tabs = [{ id: 'input', label: inputLabel, icon: Table2 }, ...(sunset ? [{ id: 'catalog', label: 'DANHMUCHSNT', icon: Files }] : []), { id: '__forms', label: 'Phiếu', icon: FileText, group: true }, { id: 'config', label: sunset ? 'THÔNG TIN' : 'Cấu hình', icon: Settings2 }, { id: 'hsqc', label: 'HSQC', icon: Files }];
+const QC_SUMMARY_PRINT_CSS = `
+  @page { size: A4 portrait; margin: 13mm; }
+  * { box-sizing: border-box; }
+  :root { color-scheme: light; }
+  body { margin: 0; color: #172033; font: 10pt/1.45 Arial, sans-serif; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  h2 { font-size: 19pt; margin: 0 0 3px; }
+  .report-project { color: #3730a3; font-weight: 700; letter-spacing: .02em; margin: 0 0 4px; }
+  section > div:first-child { margin-bottom: 14px; }
+  section > div:first-child p { margin: 3px 0; }
+  article { margin: 0 0 12px; }
+  article > div:first-child { background: #eef2ff; border: 1px solid #dbe3f5; padding: 6px 10px; break-after: avoid; }
+  article h3 { display: inline; margin: 0 10px 0 0; font-size: 12pt; color: #312e81; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 9.5pt; }
+  thead { display: table-header-group; }
+  thead th { background: #f5f7fa; }
+  thead th:first-child { width: 20%; }
+  thead th:not(:first-child) { width: 40%; }
+  th, td { border: 1px solid #e2e8f0; padding: 5px 9px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  tr { break-inside: avoid; }
+  th[scope="rowgroup"] { background: #f8fafc; }
+  tr:has(th[scope="rowgroup"]) { break-after: avoid; }
+  td [data-qc-status] { display: inline-block; font-weight: 700; border: 1px solid; border-radius: 4px; padding: 1px 6px; margin: 1px 4px 1px 0; white-space: nowrap; }
+  td [data-qc-status="dated"] { background: #ecfdf5; color: #065f46; border-color: #bbf7d0; }
+  td [data-qc-status="pending"] { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+  .report-tools { margin: 12px 0; padding: 8px; border-bottom: 1px solid #e2e8f0; }
+  .report-tools button { cursor: pointer; }
+  @media screen { body { max-width: 820px; padding: 12px 22px; margin: auto; } }
+  @media print { .report-tools { display: none; } }
+`;
+
+function exportQcFloorPdf(summary, projectName) {
+  if (!summary) return;
+  const popup = window.open('', '_blank');
+  if (!popup) {
+    window.alert('Trình duyệt đang chặn cửa sổ xuất PDF. Anh cho phép cửa sổ bật lên rồi thử lại.');
+    return;
+  }
+  popup.opener = null;
+  const doc = popup.document;
+  doc.documentElement.lang = 'vi';
+  doc.title = 'Tổng hợp hồ sơ chất lượng theo tầng - ' + projectName;
+  const style = doc.createElement('style');
+  style.textContent = QC_SUMMARY_PRINT_CSS;
+  doc.head.append(style);
+  const tools = doc.createElement('div');
+  tools.className = 'report-tools';
+  const action = doc.createElement('button');
+  action.type = 'button';
+  action.textContent = 'In / Lưu dưới dạng PDF';
+  action.addEventListener('click', () => popup.print());
+  tools.append(action);
+  const report = doc.importNode(summary, true);
+  const project = doc.createElement('p');
+  project.className = 'report-project';
+  project.textContent = projectName;
+  report.firstElementChild?.prepend(project);
+  doc.body.replaceChildren(tools, report);
+  popup.requestAnimationFrame(() => popup.print());
+}
+
+function QcFloorSummary({ summaryRef, rows, floorList, splitMastic }) {
+  const { blocks, unassigned } = useMemo(() => summarizeQcFloors(rows, {
+    packageOf: splitMastic ? masticPackageFor : () => '',
+    partOf: cauKienPart,
+    validDate: hasQcInspectionDate,
+  }), [rows, splitMastic]);
+  const floorLabel = code => /^\d+$/.test(code) ? code : floorList?.find(f => f.code === code)?.name || code;
+  const scopeLabel = { tran: 'Trần', tuong: 'Tường' };
+  const displayWork = work => {
+    const label = normalizeMasticWording(work).replace(/^Công tác (?:thi công )?/i, '').trim();
+    return label ? label.charAt(0).toUpperCase() + label.slice(1) : work;
+  };
+  const workSections = groups => {
+    const sections = new Map();
+    for (const g of groups) {
+      const key = JSON.stringify([g.work, g.dossier]);
+      if (!sections.has(key)) sections.set(key, { key, work: g.work, dossier: g.dossier, groups: [] });
+      sections.get(key).groups.push(g);
+    }
+    return [...sections.values()];
+  };
+  const floorRanges = floors => {
+    const ranges = [];
+    for (const f of floors) {
+      const prev = ranges.at(-1);
+      const partial = f.dated > 0 && f.dated < f.entries;
+      if (prev && !partial && !prev.partial && /^\d+$/.test(prev.last) && /^\d+$/.test(f.floor) && Number(f.floor) === Number(prev.last) + 1) {
+        prev.last = f.floor;
+      } else {
+        ranges.push({ first: f.floor, last: f.floor, partial, dated: f.dated, entries: f.entries });
+      }
+    }
+    return ranges;
+  };
+  const renderStatus = (g, ready) => {
+    const ranges = floorRanges(g.floors.filter(f => (f.dated === f.entries) === ready));
+    if (!ranges.length) return <span className="text-slate-500">Không có</span>;
+    return <div className="flex flex-wrap gap-1.5">{ranges.map(r => (
+      <span key={r.first} data-qc-status={ready ? 'dated' : 'pending'} className={`rounded-md border px-2 py-1 font-semibold tabular-nums ${ready ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}
+        title={r.partial ? `${r.dated}/${r.entries} đầu mục có ngày kiểm tra` : undefined}>
+        {r.first === r.last ? floorLabel(r.first) : `${r.first}–${r.last}`}{r.partial ? ` (${r.dated}/${r.entries})` : ''}
+      </span>
+    ))}</div>;
+  };
+  return (
+    <section ref={summaryRef} aria-labelledby="qc-floor-summary-title" className="w-full min-w-0 space-y-4">
+      <div>
+        <h2 id="qc-floor-summary-title" className="text-xl font-bold text-slate-900">Hồ sơ chất lượng theo tầng</h2>
+        <p className="mt-1 text-sm text-slate-600">Chỉ hiện tầng đã có đầu mục. Có ngày kiểm tra không có nghĩa là đã nghiệm thu.</p>
+        {unassigned > 0 && <p className="mt-2 text-sm font-medium text-amber-800">{unassigned} đầu mục chưa chọn khối hoặc tầng.</p>}
+      </div>
+      {blocks.length === 0 && <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Chưa có đầu mục nào được gán đủ khối và tầng.</p>}
+      {blocks.map(b => (
+        <article key={b.block} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-indigo-100 bg-indigo-50 px-4 py-2.5">
+            <h3 className="text-base font-bold text-indigo-950">Khối {b.block}</h3>
+            <span className="text-sm font-semibold text-indigo-800">{b.floorCount} tầng đã có đầu mục</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[480px] table-fixed text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-700"><tr>
+                <th scope="col" className="w-1/5 px-4 py-2.5">Phạm vi</th>
+                <th scope="col" className="w-2/5 px-3 py-2.5 text-emerald-800">Tầng có ngày kiểm tra</th>
+                <th scope="col" className="w-2/5 px-3 py-2.5 text-amber-900">Tầng còn thiếu ngày</th>
+              </tr></thead>
+              {workSections(b.groups).map(s => (
+                <tbody key={s.key} className="divide-y divide-slate-100 border-b border-slate-200 last:border-b-0">
+                  <tr><th scope="rowgroup" colSpan={3} className="bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-900">
+                    {displayWork(s.work)}
+                    {MASTIC_PACKAGES[s.dossier]?.label && <span className="ml-2 text-xs font-medium text-slate-600">· {MASTIC_PACKAGES[s.dossier].label}</span>}
+                  </th></tr>
+                  {s.groups.map(g => <tr key={g.key}>
+                    <th scope="row" className="px-4 py-2.5 align-top font-semibold text-slate-900">{scopeLabel[g.part] || (g.dossier === 'apartment' ? 'Trần và tường' : 'Theo hồ sơ')}</th>
+                    <td className="px-3 py-2 align-top">{renderStatus(g, true)}</td>
+                    <td className="px-3 py-2 align-top">{renderStatus(g, false)}</td>
+                  </tr>)}
+                </tbody>
+              ))}
+            </table>
+          </div>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+function QcToolbar({inputLabel,sunset,showFloorSummary,forms,tab,setTab,search,setSearch,projects,selectedProject,setActiveProject,disabled,children}){
+  const tabs = [{ id: 'input', label: inputLabel, icon: Table2 }, ...(sunset ? [{ id: 'catalog', label: 'DANHMUCHSNT', icon: Files }] : []), { id: '__forms', label: 'Phiếu', icon: FileText, group: true }, { id: 'config', label: sunset ? 'THÔNG TIN' : 'Cấu hình', icon: Settings2 }, { id: 'hsqc', label: 'HSQC', icon: Files }, ...(showFloorSummary ? [{ id: 'floor-summary', label: 'Tổng hợp theo tầng', icon: ClipboardCheck }] : [])];
   return (
       <div className="px-4 md:px-6 pt-3 flex items-end gap-2 border-b border-slate-200 bg-slate-50">
         <div className="flex gap-1 overflow-x-auto min-w-0">

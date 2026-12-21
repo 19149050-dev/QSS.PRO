@@ -306,7 +306,22 @@ export const layerText = (text, lop) => String(text).normalize('NFC').replace(/(
  * Tính giá trị mọi ô của phiếu cho một dòng dữ liệu.
  * Trả về { layout, values } với values["r,c"] là giá trị ô (chữ / số / null).
  */
-export function evaluateForm(kind, formId, row) {
+export function normalizeMasticWording(value) {
+  if(typeof value!=='string') return value;
+  return value.normalize('NFC').replace(/(?<![\p{L}\p{N}])(?:b[ảã]\s+(?:bột|mastic)|ba\s+bot)(?![\p{L}\p{N}])/giu,word=>{
+    if(word===word.toLocaleUpperCase('vi')) return 'BẢ MASTIC';
+    return word[0]==='B' ? 'Bả mastic' : 'bả mastic';
+  });
+}
+
+export const QC_TIME_PLACEHOLDER = '.....';
+export const hasQcInspectionDate = value => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0,10) === value;
+};
+
+export function evaluateForm(kind, formId, row, { hideUnconfirmedTime = true } = {}) {
   const layout = getLayout(kind, formId);
   if (!layout) return null;
   // Biên bản theo lớp: hạng mục chỉ ghi lớp đó ("Bả bột lớp 1-2 tường" → "Bả bột lớp 1 tường")
@@ -322,7 +337,35 @@ export function evaluateForm(kind, formId, row) {
   const values = {};
   layout.cells.forEach((e) => {
     if (e.b !== undefined) return;
-    if (e.f !== undefined || e.v !== undefined || e.d !== undefined) values[`${e.r},${e.c}`] = cellValue(ctx, layout.sheet, e.c, e.r);
+    if (e.f !== undefined || e.v !== undefined || e.d !== undefined) {
+      const value=cellValue(ctx,layout.sheet,e.c,e.r);
+      values[`${e.r},${e.c}`]=kind==='quality'?normalizeMasticWording(value):value;
+    }
   });
+  // Chỉ thêm dòng điền tay trên phiếu, không thay đổi ngày nguồn.
+  if (kind === 'quality' && (formId === 'pyc' || formId === 'bbnt')) {
+    if (hideUnconfirmedTime && !hasQcInspectionDate(row.ngayKiemTra)) {
+      if (formId === 'pyc') values['19,1'] = QC_TIME_PLACEHOLDER;
+      else values['22,2'] = values['23,2'] = QC_TIME_PLACEHOLDER;
+    }
+    const main = formId === 'pyc' ? '19,2' : '22,3';
+    if (!displayValue(values[main], 'dd-mm-yyyy')) {
+      const blank = 'ngày ...... tháng ..... năm .......';
+      values[main] = ', ' + blank;
+      if (formId === 'pyc') values['3,7'] = 'TP. Hồ Chí Minh, ' + blank;
+      else {
+        values['4,6'] = 'TP. Hồ Chí Minh, ' + blank;
+        values['23,3'] = ', ' + blank;
+        const number = String(values['33,6'] || '').replace(/,\s*ngày\s*$/iu,'');
+        values['33,6'] = [number,blank].filter(Boolean).join(', ');
+        values['33,9'] = '';
+        const anchor=layout.cells.find(c=>c.r===33 && c.c===6);
+        const style=layout.styles[anchor.s];
+        const styles=[...layout.styles,{...style,f:{...style.f,z:10}}];
+        const cells=layout.cells.map(c=>c===anchor?{...c,s:styles.length-1}:c);
+        return { layout:{...layout,cells,styles,merges:[...layout.merges,[33,6,33,9]]}, values };
+      }
+    }
+  }
   return { layout, values };
 }

@@ -1,5 +1,6 @@
 import {hPlan,g9Plan,g8Stairs,g8WC} from './dinhHoaPlans';
 import baseZones from './g8Zones.json';
+import loggiaGeometry from './loggiaZones.json';
 
 // Tọa độ cục bộ G8, gốc (380,490). Các đường hành lang mở
 // có đa giác trần riêng để tránh nối chéo qua lõi thang.
@@ -35,12 +36,21 @@ facade('CD',426,[...bottomCols.slice(0,3),['Lõi',460]]);
 facade('CD',426,[['Lõi',720],...bottomCols.slice(4,6)]);
 facade('C3–C4',460,[['CE',314],['CD',426]],true);
 facade('C4–C5',720,[['CE',314],['CD',426]],true);
-export const zones = {...baseZones, wc:g8WC, hall:hallAreas, ctb:g8Stairs, outside, pkt:[
+// G9 uses the shared template; corrections checked on G8 stay local to G8.
+const { roomOverrides, ...sharedG8 } = baseZones;
+const sharedZones = {...sharedG8, wc:g8WC, hall:hallAreas, ctb:g8Stairs, outside, pkt:[
   [601,511,648,511,648,545,601,545],
   [656,511,701,511,701,545,656,545]
 ]};
-const g9 = g9Plan(zones);
-export const planZones = block => block==='G8' ? zones : block==='G9' ? g9 : hPlan;
+const g9 = g9Plan(sharedZones);
+export const zones = { ...sharedZones, rooms: sharedZones.rooms.map((area, i) => roomOverrides?.[i] || area) };
+export const planZones = (block, mode = 'tuong') => {
+  const base = block === 'G8' ? zones : block === 'G9' ? g9 : hPlan;
+  const shapes = loggiaGeometry[block === 'G8' || block === 'G9' ? block : 'H9-H12'];
+  const loggia = shapes?.[mode === 'tran' ? 'ceilings' : 'walls'] || [];
+  return { ...base, loggia: loggia.map(a => a.map((v,i)=>v*(i%2?1414.286/842:2000/1191)-(i%2?490:380))) };
+};
+export const isOpenScopeZone = (group, mode) => group === 'outside' || (group === 'loggia' && mode === 'tuong');
 // Phân nhóm theo hồ sơ gốc, độc lập với chế độ Light đã lưu.
 export function recordScopeMode(row) {
   for (const field of [row.cauKien, row.tenCongViec]) {
@@ -64,8 +74,9 @@ export function defaultScope(project,row,block) {
   return {...emptyScope(block), mode:ceiling?'tran':'tuong',groups:exterior?['outside']:ceiling?['rooms','hall','ctb']:['rooms','hall','pkt','ctb']};
 }
 export const zoneName = id => {
-  const [g,i]=id.split('-');
-  return g==='wc' ? 'Trần WC '+(Number(i)+1) : g==='ctb' ? ['Cầu thang bộ A','Cầu thang bộ B'][i] : g==='outside' ? axisNames[i] : g==='pkt' ? ['P. Nước','P. Điện'][i] :
+  const [g,...parts]=id.split('-');
+  const i=parts.at(-1);
+  return g==='loggia' ? 'Lô gia/ban công '+(Number(i)+1) : g==='wc' ? 'Trần WC '+(Number(i)+1) : g==='ctb' ? ['Cầu thang bộ A','Cầu thang bộ B'][i] : g==='outside' ? axisNames[i] : g==='pkt' ? ['P. Nước','P. Điện'][i] :
     ({hall:'Hành lang',rooms:'Căn hộ · vùng',custom:'Vùng vẽ'}[g] || g)+' '+(Number(i)+1);
 };
 export const scopeKey = (block, floor, work) => JSON.stringify([block || '', String(floor || '').trim(), String(work || '').trim()]);
@@ -73,22 +84,38 @@ export const planSource = (block) => block === 'G8' || block === 'G9' ? '/qc-pla
 export const emptyScope = (block = 'G8') => ({
   groups: ['rooms', 'hall'], skip: [], custom: { tuong: [], tran: [] }, mode: 'tuong', block
 });
+// Chọn từng bộ Light mà không làm thay đổi cách tô nét từng khu vực.
+export const LIGHT_PRESETS = {
+  tuong: [
+    { id:'apartment', label:'Tường căn hộ', groups:['rooms'] },
+    { id:'common', label:'Tường hành lang - PKT - CTB', groups:['hall','pkt','ctb'] },
+    { id:'loggia', label:'Tường lô gia', groups:['loggia'] },
+    { id:'outside', label:'Tường ngoài nhà', groups:['outside'] },
+  ],
+  tran: [
+    { id:'apartment', label:'Trần BTCT căn hộ', groups:['rooms'] },
+    { id:'common', label:'Trần hành lang - trần WC - trần CTB', groups:['hall','wc','ctb'] },
+    { id:'loggia', label:'Trần lô gia', groups:['loggia'] },
+  ],
+};
+
 export function scopeGroups(scope) {
   return (scope.groups || []).filter(g => scope.mode === 'tuong' ? g !== 'wc' : g !== 'outside' && g !== 'pkt');
 }
+export const scopeZoneId = (group,i,mode) => group === 'loggia' ? 'loggia-'+mode+'-'+i : group+'-'+i;
 export function scopeZones(block, scope) {
   const groups = scopeGroups(scope);
   const result = [];
-  const zones = planZones(block);
+  const zones = planZones(block, scope.mode);
   if (block) {
     for (const group of Object.keys(zones)) {
       if (!groups.includes(group)) continue;
       zones[group].forEach((a, i) => {
-        const id = group + '-' + i;
+        const id = scopeZoneId(group,i,scope.mode);
         if ((scope.skip || []).includes(id)) return;
         const points = [];
         for (let j = 0; j < a.length; j += 2) points.push([(a[j] + 380) / 2000, (a[j + 1] + 490) / 1414.286]);
-        result.push({ id, points: scope.edits?.[id] || points, closed: group !== 'outside' });
+        result.push({ id, points: scope.edits?.[id] || points, closed: !isOpenScopeZone(group, scope.mode) });
       });
     }
   }
@@ -117,60 +144,91 @@ export function diagonalSegments(points, spacing = 0.014, ratio = 1414.286 / 200
   }
   return lines;
 }
-// Nét bao và nét chéo dùng chung đa giác trên màn hình và bản in.
-function outlinedCeiling({id,points}) {
-  const edges = points.map((p,i) => [p, points[(i+1)%points.length]]);
-  if (!id.startsWith('wc-')) return [...edges, ...diagonalSegments(points)];
-  // Căn hai hướng hatch theo tâm WC để ô nhỏ vẫn có giao điểm.
+
+// Dùng cùng nét, hatch và chú giải trên màn hình, in hồ sơ và PDF xuất riêng.
+const STYLES = {
+  roomWall: { color:'#006bd6', dash:[9,4], width:2.45, path:'M176 255H231', label:'Tường căn hộ' },
+  hallWall: { color:'#d96b00', dash:[16,6], width:3.6, keepPrintColor:true, path:'M176 255H231', label:'Tường hành lang' },
+  serviceWall: { color:'#9147a7', dash:[3,5], width:3.15, path:'M176 255H231', label:'Tường PKT / cầu thang bộ' },
+  loggiaWall: { color:'#e11d26', dash:[14,4,3,4], width:5, keepPrintColor:true, mark:'M179 260L211 245', path:'M176 246V267H216V246', label:'Tường lô gia / ban công' },
+  outsideWall: { color:'#b73726', dash:[], width:9, path:'M176 255H231', label:'Tường ngoài nhà' },
+  ceiling: { color:'#006bd6', dash:[], width:2.45, path:'M176 235H216V275H176Z M176 255L196 235 M176 275L216 235 M196 275L216 255', label:'Trần trong nhà' },
+  wc: { color:'#e65c00', dash:[], width:2.45, path:'M176 235H216V275H176Z M176 255L196 235 M176 275L216 235 M196 275L216 255 M176 255L196 275 M176 235L216 275 M196 235L216 255', label:'Trần WC' },
+  loggiaCeiling: { color:'#097968', dash:[], width:2.45, path:'M176 235H216V275H176Z M176 235L216 275 M176 255L196 275 M196 235L216 255', label:'Trần lô gia / ban công' },
+};
+export function scopeStyleKey(mode, id) {
+  const group = id.split('-')[0];
+  if (mode === 'tran') return group === 'wc' ? 'wc' : group === 'loggia' ? 'loggiaCeiling' : 'ceiling';
+  if (group === 'outside') return 'outsideWall';
+  if (group === 'loggia') return 'loggiaWall';
+  if (group === 'hall') return 'hallWall';
+  return group === 'pkt' || group === 'ctb' ? 'serviceWall' : 'roomWall';
+}
+const pointsToEdges = ({points,closed}) => points.slice(closed?0:1).map((p,i) =>
+  closed ? [p,points[(i+1)%points.length]] : [points[i],p]);
+function scopeSegments(zone, style) {
+  const edges = pointsToEdges(zone);
+  if (style !== 'ceiling' && style !== 'wc' && style !== 'loggiaCeiling') return edges;
+  const {points} = zone;
+  if (style === 'ceiling') return [...edges, ...diagonalSegments(points)];
   const cx = points.reduce((sum,p)=>sum+p[0],0)/points.length;
   const cy = points.reduce((sum,p)=>sum+p[1],0)/points.length;
-  const hatch = sign => diagonalSegments(points.map(([x,y])=>[(x-cx)*sign,y-cy]),0.009)
+  const hatch = (sign, spacing) => diagonalSegments(points.map(([x,y])=>[(x-cx)*sign,y-cy]),spacing)
     .map(segment=>segment.map(([x,y])=>[cx+x*sign,cy+y]));
-  return [...edges,...hatch(1),...hatch(-1)];
+  return style === 'wc'
+    ? [...edges,...hatch(1,.009),...hatch(-1,.009)]
+    : [...edges,...hatch(-1,.007)];
 }
-const outsideOnly = scope => scope.groups?.length===1 && scope.groups[0]==='outside';
-function legendPath(scope) {
-  return scope.mode === 'tran'
-    ? 'M176 235H216V275H176Z M176 255L196 235 M176 275L216 235 M196 275L216 255'
-    : 'M176 255H231';
-}
-function legend(scope) {
-  const names={wc:'WC',rooms:'Căn hộ',hall:'Hành lang',pkt:'PKT',ctb:'CTB',outside:'Ngoài nhà'};
-  return (scope.mode==='tran'?'Trần':'Tường')+' — '+(scopeGroups(scope).map(g=>names[g]).filter(Boolean).join(', ') || 'Vùng vẽ');
+// Gạch chéo chỉ là ký hiệu, không phải cạnh tường hay hatch trần.
+export function loggiaWallMarks(block,scope,list=scopeZones(block,scope)) {
+  if (scope.mode !== 'tuong' || !block) return [];
+  const walls = list.filter(z=>z.id.startsWith('loggia-') && z.points.length===2);
+  if (walls.length<2) return [];
+  const near = (a,b) => Math.abs(a[0]-b[0])<1e-8 && Math.abs(a[1]-b[1])<1e-8;
+  return scopeZones(block,{mode:'tran',groups:['loggia']}).flatMap(z=>{
+    const edges=pointsToEdges(z);
+    const included=edges.filter(([a,b])=>walls.some(({points:[c,d]})=>
+      (near(a,c)&&near(b,d)) || (near(a,d)&&near(b,c))));
+    if (included.length<2) return [];
+    const [x,y]=z.points[0], [r,b]=z.points[2], dx=r-x, dy=b-y;
+    return [[[x+.07*dx,b-.12*dy],[r-.07*dx,y+.12*dy]]];
+  });
 }
 function legendItems(scope,list) {
-  const items=[];
-  if (list.some(z=>!z.id.startsWith('wc-'))) {
-    items.push({path:legendPath(scope),label:legend({...scope,groups:scopeGroups(scope).filter(g=>g!=='wc')})});
-  }
-  if (list.some(z=>z.id.startsWith('wc-'))) {
-    items.push({path:legendPath(scope)+' M176 255L196 275 M176 235L216 275 M196 235L216 255',wc:true,label:'Trần WC'});
-  }
-  return items;
+  const used = new Set(list.map(z=>scopeStyleKey(scope.mode,z.id)));
+  return Object.entries(STYLES).filter(([key])=>used.has(key)).map(([,s])=>s);
 }
 export function scopeSvg(block, scope, mono = false) {
   const W = 2000, H = 1414.286;
   const pts = p => p.map(([x,y]) => (x*W).toFixed(2) + ',' + (y*H).toFixed(2)).join(' ');
   const list = scopeZones(block, scope);
   if (!list.length) return '';
-  const wcColor = '#e65c00';
-  const color = mono ? '#111' : '#006bd6';
   const line = (a,b) => '<line x1="'+a[0]*W+'" y1="'+a[1]*H+'" x2="'+b[0]*W+'" y2="'+b[1]*H+'"/>';
-  let art = '', band = '';
-  for (const z of list) {
-    if (z.id.startsWith('outside-')) {
-      band += '<polyline points="'+pts(z.points)+'"/>';
-    } else if (scope.mode === 'tran') {
-      art += '<g stroke-linecap="round"'+(!mono && z.id.startsWith('wc-') ? ' stroke="'+wcColor+'"' : '')+'>'+outlinedCeiling(z).map(([a,b]) => line(a,b)).join('')+'</g>';
-    } else art += '<' + (z.closed ? 'polygon' : 'polyline') + ' points="' + pts(z.points) + '"/>';
-  }
+  const paths = list.map(z=>{
+    const key = scopeStyleKey(scope.mode,z.id);
+    const style = STYLES[key];
+    const path = scope.mode === 'tran'
+      ? scopeSegments(z,key).map(([a,b])=>line(a,b)).join('')
+      : '<' + (z.closed ? 'polygon' : 'polyline') + ' points="' + pts(z.points) + '"/>';
+    return { key,style,path };
+  });
+  const markStyle=STYLES.loggiaWall;
+  const marks=loggiaWallMarks(block,scope,list).map(([a,b])=>line(a,b)).join('');
+  const markArt=marks?'<g stroke="white" stroke-width="8.5">'+marks+'</g><g data-qc-loggia-mark="1" stroke="'+markStyle.color+'" stroke-width="5">'+marks+'</g>':'';
+  const halos = paths.filter(({key})=>mono || key==='outsideWall').map(({style,path})=>
+    '<g stroke="white" stroke-width="'+(style.width+3.5)+'">'+path+'</g>');
+  const lines = paths.map(({key,style,path})=>'<g stroke="'+(mono && !style.keepPrintColor?'#111':style.color)+'" stroke-width="'+
+    (style.width+(mono && key!=='outsideWall' ? .55 : 0))+'"'+
+    (style.dash.length?' stroke-dasharray="'+style.dash.join(' ')+'"':'')+'>'+path+'</g>');
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">' +
-    (mono && list.length ? '<rect x="372" y="478" width="1135" height="760" fill="white" opacity=".4"/><g fill="none" stroke="white" stroke-width="5" stroke-linejoin="round">'+art+'</g>' : '') +
-    '<g fill="none" stroke="'+color+'" stroke-width="'+(mono ? 3.3 : 2.45)+'" stroke-linejoin="round" '+(scope.mode !== 'tran' ? 'stroke-dasharray="9 4"' : '')+'>'+art+'</g>' +
-    (band ? '<g fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="white" stroke-width="13">'+band+'</g><g stroke="'+color+'" stroke-width="9">'+band+'</g></g>' : '') +
-    legendItems(scope,list).map(({path,label,wc},i)=>
-      '<g transform="translate(0 '+(i*56)+')"><path fill="none" d="'+path+'" stroke="'+(wc && !mono ? wcColor : color)+'" stroke-width="3" '+(!outsideOnly(scope) && scope.mode==='tuong'?'stroke-dasharray="9 4"':'')+'/><text x="245" y="260" font-family="Arial,sans-serif" font-size="18" fill="#111">'+label+'</text></g>'
-    ).join('')+'</svg>';
+    (mono ? '<rect x="372" y="478" width="1135" height="760" fill="white" opacity=".4"/>' : '') +
+    '<g fill="none" stroke-linejoin="round" stroke-linecap="'+(scope.mode==='tran'?'round':'butt')+'">'+halos.concat(lines).join('')+markArt+'</g>' +
+    legendItems(scope,list).map(({path,label,color,dash,width,mark,keepPrintColor},i)=>{
+      const ink=mono&&!keepPrintColor?'#111':color;
+      return '<g transform="translate(0 '+(i*(scope.mode==='tuong'?40:50))+')" fill="none" stroke="'+ink+'" stroke-width="'+width+'"><path d="'+path+'"'+
+      (dash.length?' stroke-dasharray="'+dash.join(' ')+'"':'')+'/>'+
+      (mark?'<path d="'+mark+'"/>':'')+'<text x="245" y="260" stroke="none" font-family="Arial,sans-serif" font-size="18" fill="#111">'+label+'</text></g>';
+    }).join('')+'</svg>';
 }
 export function paperSize(paper) {
   return (paper === 'A4' ? [297,210] : [420,297]).map(mm => mm * 72 / 25.4);
@@ -182,7 +240,6 @@ export async function exportScopePdf(block, scope, info = {}, paper = 'A3') {
   const src = await PDFDocument.load(await response.arrayBuffer());
   const out = await PDFDocument.create();
   const page = out.addPage(paperSize(paper));
-  const scale = page.getWidth() / paperSize('A3')[0];
   const original = src.getPage(0);
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
@@ -201,9 +258,30 @@ export async function exportScopePdf(block, scope, info = {}, paper = 'A3') {
   g.filter = 'grayscale(1)'; g.drawImage(canvas,0,0); g.filter = 'none';
   g.fillStyle = 'rgba(255,255,255,.35)';
   g.fillRect(gray.width*.15,gray.height*.30,gray.width*.64,gray.height*.65);
+  const title = info.titleLayout?.cong;
+  if (title && info.caption) {
+    const scale = viewport.scale / base.scale;
+    const x = title.x * scale, y = title.y * scale;
+    const w = Math.max(title.w + 4, info.titleLayout.stopX ? info.titleLayout.stopX - title.x - 12 : 0) * scale;
+    const font = title.h * scale;
+    // Che toàn bộ dòng mẫu, kể cả ô Tầng, rồi thu chữ để không đè phần xác nhận.
+    const prefix = 'Mặt bằng nghiệm thu công tác ';
+    g.fillStyle='white'; g.fillRect(x-2*scale,y-font,w+2*scale,font*1.30);
+    let size=font, prefixWidth=0;
+    const measure = () => {
+      g.font=size+'px Arial'; prefixWidth=g.measureText(prefix).width;
+      g.font='bold '+size+'px Arial';
+      return prefixWidth+g.measureText(info.caption).width;
+    };
+    while(measure()>w && size>8) size--;
+    g.fillStyle='black'; g.font=size+'px Arial'; g.fillText(prefix,x,y);
+    g.font='bold '+size+'px Arial'; g.fillText(info.caption,x+prefixWidth,y,Math.max(1,w-prefixWidth));
+  }
   const labels = [
-    [0.266,0.083,0.097,info.work || ''],
-    [0.405,0.083,0.045,info.floor || ''],
+    ...(title && info.caption ? [] : [
+      [0.266,0.083,0.097,info.work || ''],
+      [0.405,0.083,0.045,info.floor || ''],
+    ]),
     [0.12,0.107,0.155,/^\d{4}-\d{2}-\d{2}$/.test(info.date || '') ? info.date.split('-').reverse().join(' / ') : (info.date || '')],
     [0.50,0.15,0.14,info.tvgs || ''],
     [0.69,0.15,0.14,info.bce || '']
@@ -219,13 +297,17 @@ export async function exportScopePdf(block, scope, info = {}, paper = 'A3') {
   }
   g.save();
   g.scale(gray.width/2000,gray.height/1414.286);
-  g.strokeStyle='black'; g.lineWidth=3;
-  g.setLineDash(!outsideOnly(scope) && scope.mode==='tuong' ? [9,4] : []);
+  g.strokeStyle='black';
   g.fillStyle='black'; g.font='18px Arial';
-  for (const {path,label} of legendItems(scope,scopeZones(block,scope))) {
+  const list = scopeZones(block,scope);
+  for (const {path,label,width,dash,mark,color,keepPrintColor} of legendItems(scope,list)) {
+    g.strokeStyle=keepPrintColor?color:'black';
+    g.lineWidth = width;
+    g.setLineDash(dash);
     g.stroke(new Path2D(path));
+    if(mark){ g.setLineDash([]); g.stroke(new Path2D(mark)); }
     g.fillText(label,245,260);
-    g.translate(0,56);
+    g.translate(0,scope.mode==='tuong'?40:50);
   }
   g.restore();
   const embedded = await out.embedJpg(gray.toDataURL('image/jpeg',0.95));
@@ -236,33 +318,22 @@ export async function exportScopePdf(block, scope, info = {}, paper = 'A3') {
   page.drawImage(embedded, { x: ox, y: oy, width: iw, height: ih });
   const pos = ([x,y]) => ({ x: ox+x*iw, y: oy+(1-y)*ih });
   const black = rgb(0,0,0), white = rgb(1,1,1);
-  const segments = [], band = [];
-  for (const z of scopeZones(block, scope)) {
-    if (z.id.startsWith('outside-')) {
-      for(let i=1;i<z.points.length;i++) band.push([z.points[i-1],z.points[i]]);
-    } else if (scope.mode === 'tran') segments.push(...outlinedCeiling(z));
-    else {
-      for (let i=1; i<z.points.length; i++) segments.push([z.points[i-1],z.points[i]]);
-      if (z.closed) segments.push([z.points[z.points.length-1],z.points[0]]);
-    }
-  }
-  // Nét trắng dưới đường vẽ giúp đọc trên nền PDF.
-  for (const color of [white, black]) {
-    for (const [a,b] of segments) {
-      if (color === black && scope.mode === 'tuong') {
-        const dx=(b[0]-a[0])*iw, dy=(b[1]-a[1])*ih, len=Math.hypot(dx,dy);
-        for (let t=0; t<len; t+=7.7*scale) {
-          const u=t/len, v=Math.min(t+5.35*scale,len)/len;
-          const at = q => pos([a[0]+(b[0]-a[0])*q,a[1]+(b[1]-a[1])*q]);
-          page.drawLine({ start: at(u), end: at(v), thickness: 1.9*scale, color });
-        }
-      } else page.drawLine({ start: pos(a), end: pos(b), lineCap: scope.mode === 'tran' ? LineCapStyle.Round : LineCapStyle.Butt, thickness: (color === white ? 3 : 1.45)*scale, color });
-    }
-  }
-  for (const color of [white,black]) {
-    for (const [a,b] of band) page.drawLine({
-      start:pos(a), end:pos(b), color, lineCap:LineCapStyle.Round,
-      thickness:(color===white ? 13 : 9)*iw/2000
+  const printInk = style => style.keepPrintColor
+    ? rgb(...style.color.slice(1).match(/../g).map(x=>parseInt(x,16)/255)) : black;
+  const strokeScale = iw / 2000;
+  const drawable = list.map(z=>{
+    const key = scopeStyleKey(scope.mode,z.id);
+    return { style:STYLES[key], segments:scopeSegments(z,key) };
+  });
+  drawable.push({style:{...STYLES.loggiaWall,dash:[]},segments:loggiaWallMarks(block,scope,list)});
+  // Nền trắng liền nét giúp phân biệt các mẫu khi in đen trắng.
+  for (const color of [white, black]) for (const {style,segments} of drawable) {
+    const ink = color===white ? white : printInk(style);
+    for (const [a,b] of segments) page.drawLine({
+      start:pos(a), end:pos(b), color:ink,
+      lineCap:scope.mode==='tran'?LineCapStyle.Round:LineCapStyle.Butt,
+      thickness:(style.width+(color===white?3.5:.55))*strokeScale,
+      dashArray:color===black?style.dash.map(d=>d*strokeScale):undefined
     });
   }
   return out.save();

@@ -1,11 +1,12 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { 
   PackageCheck,
   ClipboardCheck,
-  Home, 
+  Folder,
+  ChevronDown,
   Building2, 
   Users, 
   FileSpreadsheet, 
@@ -26,11 +27,14 @@ import {
   UserCheck,
   CheckSquare,
   X,
-  Wrench
+  Wrench,
+  Calculator
 } from 'lucide-react';
 
 export default function Sidebar({ onCloseMobile }) {
   const { activeTab, setActiveTab, currentUser, logoutUser, materialOrders } = useStore();
+
+  const [openGroups, setOpenGroups] = useState({});
 
   const handleLogout = () => {
     document.cookie = 'isAuthenticated=; path=/; max-age=0; samesite=lax';
@@ -46,7 +50,7 @@ export default function Sidebar({ onCloseMobile }) {
   const pendingApprovalsCount = (materialOrders || []).filter(o => o.status === 'pending').length;
 
   const mainNavItems = [
-    { label: 'Trang Chủ', id: 'dashboard', icon: Home },
+
     { label: 'Tổ Đội', id: 'teams', icon: Users },
     { label: 'IPC Dự Kiến', id: 'ipc-du-kien', icon: FileSpreadsheet },
     { label: 'IPC Thực', id: 'ipc-thuc', icon: ClipboardList, requiresPermission: 'allowViewIpcThuc' },
@@ -58,17 +62,27 @@ export default function Sidebar({ onCloseMobile }) {
     { label: 'Hồ sơ QC Chất lượng', id: 'qc-quality', icon: ClipboardCheck, requiresPermission: 'allowViewQc' },
     { label: 'Ghi chú', id: 'project-notes', icon: PenTool },
     { label: 'Kho thiết bị', id: 'equipment-store', icon: Wrench },
+    { label: 'Shop', id: 'shop', icon: FolderGit2 },
   ];
 
   const isAdmin = currentUser?.role === 'ADMIN' || currentUser?.role === 'GIÁM ĐỐC';
+
 
   const systemNavItems = [
     { label: 'QL Công trình', id: 'projects', icon: Building2 },
     ...(isAdmin ? [{ label: 'QL Nhân viên', id: 'users', icon: Users }] : []),
     { label: 'QL Tổ đội', id: 'manage-teams', icon: Users },
     { label: 'Thùng rác', id: 'trash', icon: Trash2 },
-    { label: 'Shop', id: 'shop', icon: FolderGit2 },
+
     ...(isAdmin ? [{ label: 'Check list', id: 'checklist', icon: CheckSquare }] : []),
+
+  ];
+
+  const navGroups = [
+    { id: 'qtpk', label: 'QTPK', items: mainNavItems.filter(item => !item.requiresPermission || isAdmin || currentUser?.[item.requiresPermission]) },
+    { id: 'system', label: 'Hệ thống', items: systemNavItems },
+    ...(currentUser?.role === 'ADMIN' ? [{ id: 'freelencer', label: 'FREELENCER', items: [{ label: 'BTCT1', id: 'btct1', icon: Calculator }] }] : []),
+    { id: 'study', label: 'STUDY', items: [] },
   ];
 
   const isActive = (id) => activeTab === id;
@@ -129,69 +143,41 @@ export default function Sidebar({ onCloseMobile }) {
           </button>
         </div>
 
-        {/* Main Navigation Menu */}
-        <div className="px-3 space-y-1">
-          <div className="px-3 text-[10px] font-bold text-zinc-600 uppercase tracking-widest mb-2 mt-4">Chức năng chính</div>
-          {mainNavItems.map((item, idx) => {
-            if (item.requiresPermission && !isAdmin && !currentUser?.[item.requiresPermission]) {
-              return null;
-            }
-            const Icon = item.icon;
-            const active = isActive(item.id);
+        <nav aria-label="Menu QSS" className="space-y-2 px-3 pb-4">
+          {navGroups.map(group => {
+            const open = openGroups[group.id] === true;
+            const activeGroup = group.items.some(item => isActive(item.id));
+            const contentId = `qss-nav-${group.id}`;
             return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => handleTabClick(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 ${
-                  active
-                    ? 'bg-zinc-800 text-white'
-                    : 'text-zinc-400 hover:bg-zinc-900/80 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <div className={`p-1.5 rounded-lg ${active ? 'bg-white text-black shadow-md shadow-white/10' : 'text-zinc-500 group-hover:text-zinc-300'}`}>
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <span>{item.label}</span>
+              <div key={group.id}>
+                <button type="button" aria-expanded={open} aria-controls={contentId}
+                  onClick={() => setOpenGroups(prev => ({ ...prev, [group.id]: !prev[group.id] }))}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-sm font-bold transition-colors ${open || activeGroup ? 'bg-zinc-800 text-white' : 'text-zinc-300 hover:bg-zinc-900 hover:text-white'}`}>
+                  <span className="flex items-center gap-3"><Folder className="w-4 h-4 shrink-0" aria-hidden="true" />{group.label}</span>
+                  <ChevronDown aria-hidden="true" className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+                </button>
+                <div id={contentId} hidden={!open} className="ml-3 mt-1 space-y-1 border-l border-zinc-800 pl-2">
+                  {group.items.length === 0 && <p className="px-3 py-2 text-xs text-zinc-400">Chưa có mục nào.</p>}
+                  {group.items.map(item => {
+                    const Icon = item.icon;
+                    const active = isActive(item.id);
+                    return (
+                      <button key={item.id} type="button" onClick={() => handleTabClick(item.id)}
+                        aria-current={active ? 'page' : undefined}
+                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${active ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:bg-zinc-900/80 hover:text-white'}`}>
+                        <span className="flex items-center gap-3 text-left">
+                          <span className={`p-1.5 rounded-lg ${active ? 'bg-white text-black' : 'text-zinc-500'}`}><Icon className="w-4 h-4" aria-hidden="true" /></span>
+                          <span>{item.label}</span>
+                        </span>
+                        {item.badge && <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-rose-500 text-white">{item.badge}</span>}
+                      </button>
+                    );
+                  })}
                 </div>
-                {item.badge && (
-                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-rose-500 text-white shadow-sm shadow-rose-500/30">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
+              </div>
             );
           })}
-        </div>
-
-        {/* System Navigation Menu */}
-        <div className="px-3 pt-6 space-y-1">
-          <div className="px-3 text-[10px] font-bold text-zinc-600 uppercase tracking-widest mb-2">Hệ thống</div>
-          {systemNavItems.map((item, idx) => {
-            const Icon = item.icon;
-            const active = isActive(item.id);
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => handleTabClick(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 ${
-                  active
-                    ? 'bg-zinc-800 text-white'
-                    : 'text-zinc-400 hover:bg-zinc-900/80 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <div className={`p-1.5 rounded-lg ${active ? 'bg-white text-black shadow-md shadow-white/10' : 'text-zinc-500 group-hover:text-zinc-300'}`}>
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <span>{item.label}</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        </nav>
       </div>
 
       {/* Footer Info */}

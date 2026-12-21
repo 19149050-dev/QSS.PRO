@@ -194,6 +194,42 @@ export const newRow = (kind) => (kind === 'material'
   : { id: `qc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, boMon: 'AR', truc: '', batDau: '', ketThuc: '' });
 
 // Tính các cột công thức cho toàn bảng (giống ARRAYFORMULA / COUNTIFS trong Sheet)
+export const MASTIC_PACKAGES = {
+  apartment: { label:'Căn hộ', parts:['Dầm, trần BTCT căn hộ','Tường căn hộ'], modes:['tran','tuong'] },
+  common: { label:'Khu vực chung', parts:['Tường, dầm, trần hành lang, WC, phòng kỹ thuật, cầu thang bộ'], modes:['tuong','tran'] },
+  loggia: { label:'Dầm, trần lô gia', parts:['Dầm, trần lô gia / ban công'], modes:['tran'] },
+  outside: { label:'Tường ngoài nhà', parts:['Tường ngoài nhà'], modes:['tuong'] }
+};
+
+export function masticPackageFor(row) {
+  if (!row) return '';
+  if (Object.hasOwn(MASTIC_PACKAGES,row.masticPackage)) return row.masticPackage;
+  const tidy = v => String(v || '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/đ/g,'d');
+  const component = tidy(row.cauKien), work = tidy(row.tenCongViec);
+  if (!/\bmastic\b|\bba\b/.test(work)) return '';
+  for (const text of [component,work]) {
+    if (/\b(lo\s*gia|ban\s*cong)\b/.test(text)) {
+      if (/\b(dam|tran)\b/.test(text)) return 'loggia';
+      if (/\btuong\b/.test(text)) return ''; // chỉ là nhóm Light tường, không suy thành hồ sơ tường ngoài
+    }
+    if (/\bngoai nha\b/.test(text) && (/\btuong\b/.test(text) || !/\b(dam|tran)\b/.test(text))) return 'outside';
+    if (/\bcan ho\b/.test(text)) return 'apartment';
+    if (/\b(hanh lang|wc|pkt|ctb|phong ky thuat|cau thang bo|khu vuc chung)\b/.test(text)) return 'common';
+  }
+  return 'apartment';
+}
+
+export const isSingleMasticPackage = row => !!row?.masticDossier && row.masticDossier !== 'apartment';
+export const masticPackageModes = row => isSingleMasticPackage(row) ? MASTIC_PACKAGES[row.masticDossier].modes : [];
+export const masticDossierFormIds = (row, group) => isSingleMasticPackage(row)
+  ? ['pyc','bbnt','mastic'] : group ? groupFormIds(group) : null;
+export function makeMasticPackageRows(key, work = '') {
+  if (!Object.hasOwn(MASTIC_PACKAGES,key)) return [];
+  return MASTIC_PACKAGES[key].parts.map(cauKien=>({
+    ...newRow('quality'), masticPackage:key, tenCongViec:work, cauKien, ngayKiemTra:'', ngayNghiemThu:''
+  }));
+}
+
 export const computeRows = (kind, rows, lists, settings) => {
   const prefix = settings.codePrefix || 'K5DH-BCE';
   const out = [];
@@ -231,9 +267,10 @@ export const computeRows = (kind, rows, lists, settings) => {
     rows.forEach((r, i) => {
       const ct = (lists.congTac || []).find((x) => x.name === r.tenCongViec);
       const ma = ct?.code || '';
-      const has = !!r.tenCongViec;
+      const has = !!r.tenCongViec && (!settings.masticPackagesEnabled || !r.masticPackage || !!(r.khoi && r.tang));
       const prev = out.slice(0, i);
-      const part = has && isMasticWork(r) ? cauKienPart(r.cauKien) : '';
+      const masticDossier = has && settings.masticPackagesEnabled ? masticPackageFor(r) : '';
+      const part = has && (settings.masticPackagesEnabled ? masticDossier === 'apartment' : isMasticWork(r)) ? cauKienPart(r.cauKien) : '';
       const sameKey = (p) => p.maCongTac === ma && p.khoi === r.khoi && p.tang === r.tang && p.boMon === r.boMon;
       let group = null;
       let soBB = '';
@@ -257,6 +294,7 @@ export const computeRows = (kind, rows, lists, settings) => {
         bbnt: code('MOA'),
         checklist: code('INR'),
         hangMucRow: hangMucOf(r, 'quality'),
+        ...(masticDossier ? { masticDossier } : {}),
         ...(group ? { groupId: group.id, part } : {})
       });
     });
@@ -294,26 +332,73 @@ export const groupMembers = (computedRows, row) => {
 };
 
 // Bộ đủ (PYC + BBNT + 2 checklist) khi cả trần và tường đã có ngày nghiệm thu; mới xong một phần thì chỉ có checklist + mặt bằng
+// Bổ sung phần còn thiếu mà không sao chép ngày, chữ ký hoặc kết quả kiểm tra.
+export function completeMasticPairs(rows, lists, settings) {
+  const computed = computeRows('quality', rows, lists, settings);
+  const extra = [];
+  for (const r of computed) {
+    if (r.groupId !== r.id || !r.tang || !r.khoi) continue;
+    const g = groupMembers(computed, r);
+    if (!g || (g.tran && g.tuong)) continue;
+    const tail = (r.cauKien.match(TANG_TAIL) || [])[1] || ('tầng ' + r.tang);
+    const copy = { id: r.id + (g.tran ? '-wall' : '-ceiling'), ngayKiemTra: '', ngayNghiemThu: '',
+      cauKien: (g.tran ? 'Tường, cột, trụ ' : 'Dầm, trần ') + tail };
+    if (r.masticPackage === 'apartment') copy.masticPackage = 'apartment';
+    for (const field of ['khoi','tang','boMon','tenCongViec','truc','batDau','ketThuc','bce','tvgs','ipc']) copy[field] = r[field] || '';
+    if (rows.some(x => x.id === copy.id)) copy.id = newRow('quality').id;
+    extra.push(copy);
+  }
+  if (!extra.length) return rows;
+  const end = rows.reduce((n,r,i) => r.tenCongViec ? i+1 : n, 0);
+  return [...rows.slice(0,end), ...extra, ...rows.slice(end)];
+}
+
 export const groupFormIds = (g) => {
-  const done = (x) => !!(x && x.ngayNghiemThu);
+
   const ids = [...(g.tran ? ['mastic1'] : []), ...(g.tuong ? ['mastic2'] : [])];
-  return done(g.tran) && done(g.tuong) ? ['pyc', 'bbnt', ...ids] : ids;
+  return ['pyc', 'bbnt', ...ids];
 };
 
 // Dòng dữ liệu đưa vào từng phiếu của bộ: PYC/BBNT là dòng gộp, checklist .1 / .2 là dòng trần / tường
+
+// Ngày tổng chỉ có khi cả hai cấu kiện đã có ngày kiểm tra hợp lệ.
+const validInspectionDate = value => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const day = new Date(value + 'T00:00:00Z');
+  return Number.isNaN(day.getTime()) || day.toISOString().slice(0,10) !== value ? '' : value;
+};
+export function masticAcceptanceDate(group) {
+  const tran = validInspectionDate(group?.tran?.ngayKiemTra);
+  const tuong = validInspectionDate(group?.tuong?.ngayKiemTra);
+  return tran && tuong ? (tran > tuong ? tran : tuong) : '';
+}
+
+// Tên cán bộ BCE cho giấy tờ G9; không ghi ngược vào dữ liệu hồ sơ.
+export function withQcBceSigner(project, kind, row) {
+  const name = String(project || '').trim().normalize('NFC').toLocaleUpperCase('vi');
+  const block = String(row?.khoi || '').trim().toUpperCase();
+  return kind === 'quality' && name === 'KHU 5 ĐỊNH HÒA' && block === 'G9'
+    ? { ...row, bce:'Nguyễn Huỳnh Hữu Phúc' }
+    : row;
+}
+
 export const groupFormRow = (g, formId) => {
   const base = g.tran || g.tuong;
   if (formId === 'mastic1' || formId === 'mastic2') {
     const r = formId === 'mastic1' ? g.tran : g.tuong;
     return r ? { ...r, checklist: `${r.checklist} .${formId === 'mastic1' ? 1 : 2}` } : null;
   }
-  if (!g.tran || !g.tuong) return base;
-  const last = String(g.tuong.ngayNghiemThu || '') > String(g.tran.ngayNghiemThu || '') ? g.tuong : g.tran;
+  if (!base) return null;
+  const date = masticAcceptanceDate(g);
+  if (!g.tran || !g.tuong) return { ...base, ngayKiemTra:'', ngayNghiemThu:'' };
+  const last = g.tran.ngayNghiemThu === g.tuong.ngayNghiemThu
+    ? (date && g.tuong.ngayKiemTra > g.tran.ngayKiemTra ? g.tuong : g.tran)
+    : (String(g.tuong.ngayNghiemThu || '') > String(g.tran.ngayNghiemThu || '') ? g.tuong : g.tran);
   return {
     ...base,
     cauKien: joinCauKien(g.tran.cauKien, g.tuong.cauKien),
-    ngayKiemTra: [g.tran.ngayKiemTra, g.tuong.ngayKiemTra].filter(Boolean).sort().pop() || '',
-    ngayNghiemThu: last.ngayNghiemThu,
+    ngayKiemTra: date,
+    ngayNghiemThu: date,
     batDau: last.batDau,
     ketThuc: last.ketThuc
   };
@@ -428,6 +513,7 @@ export const FORM_TABS = {
     { id: 'bbnt', label: '2. BBNT' },
     { id: 'mastic1', label: '3a. Mastic .1 (trần)' },
     { id: 'mastic2', label: '3b. Mastic .2 (tường)' },
+    { id: 'mastic', label: '3. Checklist mastic' },
     { id: 'sonLot', label: '4. Sơn lót' },
     { id: 'sonPhu1', label: '5a. Sơn phủ lớp 1' },
     { id: 'sonPhu2', label: '5b. Sơn phủ lớp 2' }

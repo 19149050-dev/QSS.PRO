@@ -13,7 +13,7 @@ export { QC_FORM_CSS };
 function formView({ sunset, settings, kind, formId, row }) {
   if (!row) return null;
   const excelView = sunset && sunsetExcelForm(formId, row, settings);
-  let view = excelView || evaluateForm(kind, formId, row);
+  let view = excelView || evaluateForm(kind, formId, row, { hideUnconfirmedTime: !sunset });
   if (view && sunset && !excelView) view = sunsetForm(view,settings);
   return view;
 }
@@ -29,5 +29,6 @@ export default function QcForm({ sunset, settings, kind, formId, row, interactiv
   if (!view) return null;
   const checks = row.checks || {};
   const onToggle = interactive && onChecksChange ? (addrKey, val) => onChecksChange({ ...checks, [addrKey]: val }) : null;
-  return <SheetForm layout={view.layout} values={view.values} checks={checks} onToggle={onToggle} wrapPage={wrapPage} keyPrefix={sunset ? `sunset-${formId}` : /2$/.test(formId) ? `${view.layout.id}#2` : view.layout.id} />;
+  const omitMasticAppendix = !sunset && kind === 'quality' && formId === 'bbnt' && !!row.masticDossier;
+  return <SheetForm layout={view.layout} values={view.values} omitMasticAppendix={omitMasticAppendix} checks={checks} onToggle={onToggle} wrapPage={wrapPage} keyPrefix={sunset ? `sunset-${formId}` : /2$/.test(formId) ? `${view.layout.id}#2` : view.layout.id} />;
 }

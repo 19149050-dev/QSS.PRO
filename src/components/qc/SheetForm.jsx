@@ -1,7 +1,7 @@
 // Vẽ lại một phiếu từ bố cục của Sheet gốc: độ rộng cột, chiều cao dòng, ô gộp, viền, màu nền, font, logo.
 // Không dùng hook để có thể render tĩnh (renderToStaticMarkup) khi in.
 import React from 'react';
-import { colName, displayValue } from './formEngine';
+import { colName, displayValue, normalizeMasticWording } from './formEngine';
 import LAYOUTS from './formLayouts.json';
 import SUNSET_LAYOUTS from './sunsetLayouts.json';
 
@@ -74,8 +74,21 @@ function cellCss(st = {}, isNumberLike) {
   return css;
 }
 
-export default function SheetForm({ layout, values, checks = {}, onToggle = null, keyPrefix = null, wrapPage = null }) {
+function enlargeMasticChecklist(layout) {
+  if (layout.id !== 'quality/mastic') return layout;
+  // Thu khoảng trắng từng dòng để tăng cỡ chữ, không tách phần chữ ký ra trang sau.
+  const rows=layout.rows.map((h,r)=>r>=12&&r<=29?Math.min(h,26):r===41?Math.min(h,56):h);
+  return {...layout,rows,page:{...layout.page,fontScale:.9,margins:{l:.29,r:.29,t:.3,b:.32}}};
+}
+
+export default function SheetForm({ layout, values, checks = {}, onToggle = null, keyPrefix = null, wrapPage = null, omitMasticAppendix = false }) {
   if (!layout) return null;
+  layout=enlargeMasticChecklist(layout);
+  // Hai dòng phụ lục ở cuối mẫu BBNT, sau toàn bộ khu vực chữ ký.
+  if (omitMasticAppendix && layout.id === 'quality/bbnt') {
+    layout = { ...layout, rows: layout.rows.slice(0, 47) };
+  }
+  const wording = layout.kind==='quality' || layout.id.startsWith('sunset-') ? normalizeMasticWording : x=>x;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const tableW = layout.cols.reduce((a, b) => a + b, 0);
 
@@ -136,14 +149,15 @@ export default function SheetForm({ layout, values, checks = {}, onToggle = null
           props.style = { ...cellCss(st, false), textAlign: st && st.h ? undefined : 'center' };
           if (st && st.h) props.style.textAlign = cellCss(st).textAlign;
         } else if (e.rt && values[key] === undefined) {
-          content = e.rt.map((run, i) => <span key={i} style={fontCss(run)}>{run.t}</span>);
+          content = e.rt.map((run, i) => <span key={i} style={fontCss(run)}>{wording(run.t)}</span>);
         } else if (values[key] !== undefined || e.f !== undefined || e.v !== undefined || e.d !== undefined) {
           const raw = values[key];
           numberLike = typeof raw === 'number';
-          content = displayValue(layout.id.startsWith('sunset-') ? raw ?? e.v : raw, st && st.nf);
+          content = wording(displayValue(layout.id.startsWith('sunset-') ? raw ?? e.v : raw, st && st.nf));
         }
       }
       if (!props.style) props.style = cellCss(st, numberLike);
+      if (layout.id === 'quality/mastic' && r === 1 && c === 5) props.style.background = '#fff';
       // Excel lưu viền phải ở ô cuối của vùng gộp. Giữ viền khi vẽ ô neo.
       const endCol = c + (sp?.[1] || 1) - 1;
       const borderedArea = layout.id === 'sunset-pyc' ? (r >= 10 && r <= 21) || (r >= 23 && r <= 27)
