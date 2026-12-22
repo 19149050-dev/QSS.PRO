@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, ImagePlus, Loader2, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 import SlideStage from '@/components/study/SlideStage';
+import { DANH_SACH } from '@/components/study/BaiTrinhChieu';
 import { BO_CUC, CHUYEN, GIAO_DIEN, HIEU_UNG, danTrang, docMa } from '@/components/study/deck';
 import { taoPptx } from '@/components/study/pptx';
 import { BAI_MAU, DOAN_MAU, MAU_MOI, docBai, luuBai, xoaBai } from '@/components/study/deckStore';
@@ -91,6 +92,8 @@ export default function StudyPptView() {
   const openGlobalConfirm = useStore((s) => s.openGlobalConfirm);
   const [ds, setDs] = useState(null);
   const [id, setId] = useState(null);
+  const [san, setSan] = useState(DANH_SACH[0].href); // href của bài viết sẵn đang chọn, rỗng là bài soạn bằng mã
+  const khung = useRef(null);
   const [i, setI] = useState(0);
   const [luot, setLuot] = useState(0);
   const [chieu, setChieu] = useState(false);
@@ -140,8 +143,12 @@ export default function StudyPptView() {
     clearTimeout(cho.current?.hen);
     cho.current = { bai: moi, hen: setTimeout(ghi, 500) };
   };
-  const mo = (bId) => { ghi(); setId(bId); setI(0); };
-  const them = (ma) => { ghi(); const b = taoBai(ma); setDs((x) => [b, ...x]); setId(b.id); setI(0); luuBai(b).catch(() => setLuu('Chưa lưu được')); };
+  const mo = (bId) => {
+    ghi();
+    if (DANH_SACH.some((b) => b.href === bId)) { setSan(bId); return; }
+    setSan(''); setId(bId); setI(0);
+  };
+  const them = (ma) => { ghi(); setSan(''); const b = taoBai(ma); setDs((x) => [b, ...x]); setId(b.id); setI(0); luuBai(b).catch(() => setLuu('Chưa lưu được')); };
   const xoa = () => openGlobalConfirm(`Xóa bài "${deck.chung.ten}"? Không khôi phục lại được.`, async () => {
     clearTimeout(cho.current?.hen);
     cho.current = null;
@@ -217,14 +224,41 @@ export default function StudyPptView() {
     } finally { setDangXuat(false); }
   };
 
+  // Bài viết sẵn chạy trong khung riêng, phím bấm phải vào đúng khung đó.
+  const chieuSan = () => {
+    const k = khung.current;
+    k.requestFullscreen?.().catch(() => {});
+    k.contentWindow.focus();
+  };
+  const oChon = (
+    <select aria-label="Chọn bài thuyết trình" value={san || id} onChange={(e) => mo(e.target.value)} className="h-10 min-w-0 flex-1 basis-60 max-w-md rounded-lg border border-zinc-300 bg-white px-3 text-sm font-semibold">
+      {DANH_SACH.map((b) => <option key={b.href} value={b.href}>{b.ten}</option>)}
+      {ds.map((b) => <option key={b.id} value={b.id}>{docMa(b.ma).chung.ten}</option>)}
+    </select>
+  );
+
+  if (san) {
+    return (
+      <div className="p-4 md:p-6 space-y-4">
+        <header className="flex flex-wrap items-center gap-2">
+          <h1 className="sr-only">Trình chiếu bài viết sẵn</h1>
+          {oChon}
+          <button type="button" onClick={() => them(MAU_MOI)} className={NUT_VIEN}><Plus className="w-4 h-4" />Bài mới</button>
+          <button type="button" onClick={chieuSan} className={`${NUT} ml-auto bg-black text-white hover:bg-zinc-800`}><Play className="w-4 h-4" />Trình chiếu</button>
+        </header>
+        <iframe ref={khung} key={san} src={san} allow="fullscreen; autoplay" title={DANH_SACH.find((b) => b.href === san).ten}
+          className="block aspect-video w-full rounded-xl border border-zinc-300 bg-black" />
+        <p className="text-sm text-zinc-600">{DANH_SACH.find((b) => b.href === san).mota}. Esc để thoát toàn màn hình.</p>
+      </div>
+    );
+  }
+
   const co = deck.slides.length > 0;
   return (
     <div className="p-4 md:p-6 space-y-4">
       <header className="flex flex-wrap items-center gap-2">
         <h1 className="sr-only">Soạn PPT bằng mã</h1>
-        <select aria-label="Chọn bài thuyết trình" value={id} onChange={(e) => mo(e.target.value)} className="h-10 min-w-0 flex-1 basis-60 max-w-md rounded-lg border border-zinc-300 bg-white px-3 text-sm font-semibold">
-          {ds.map((b) => <option key={b.id} value={b.id}>{docMa(b.ma).chung.ten}</option>)}
-        </select>
+        {oChon}
         <button type="button" onClick={() => them(MAU_MOI)} className={NUT_VIEN}><Plus className="w-4 h-4" />Bài mới</button>
         <button type="button" onClick={() => them(BAI_MAU)} className={NUT_VIEN}>Mở bài mẫu</button>
         <button type="button" onClick={xoa} title="Xóa bài này" aria-label="Xóa bài này" className={NUT_VIEN}><Trash2 className="w-4 h-4" /></button>

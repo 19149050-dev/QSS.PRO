@@ -373,6 +373,16 @@ export function masticAcceptanceDate(group) {
   return tran && tuong ? (tran > tuong ? tran : tuong) : '';
 }
 
+// "1-3, 5" → các số bộ 1, 2, 3, 5
+export function parseSetNumbers(text) {
+  const out = new Set();
+  for (const [, a, b] of String(text || '').matchAll(/(\d{1,4})(?:\s*[-–]\s*(\d{1,4}))?/g)) {
+    const from = Number(a), to = Number(b || a);
+    for (let n = Math.min(from, to); n <= Math.max(from, to); n++) out.add(n);
+  }
+  return out;
+}
+
 // Tên cán bộ BCE cho giấy tờ G9; không ghi ngược vào dữ liệu hồ sơ.
 export function withQcBceSigner(project, kind, row) {
   const name = String(project || '').trim().normalize('NFC').toLocaleUpperCase('vi');

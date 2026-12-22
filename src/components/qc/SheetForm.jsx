@@ -17,6 +17,7 @@ const PAGE_CSS = [...Object.values(LAYOUTS), ...Object.values(SUNSET_LAYOUTS)].m
   return `.qcf-pg-${id}{page:qcp-${id}}@page qcp-${id}{size:A4 portrait;margin:0}`;
 }).join('');
 
+// overflow-x:clip khi in: chữ tràn mép phải sẽ khiến Chrome tự thu nhỏ cả tài liệu.
 export const QC_FORM_CSS = `
 .qcf-page{background:#fff;color:#000;position:relative;box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .qcf-wrap{position:relative}
@@ -28,7 +29,7 @@ export const QC_FORM_CSS = `
 .qcf-cb.on{cursor:pointer}
 .qcf-cb.act{cursor:pointer}
 .qcf-cb.act:hover{background:#e0e7ff}
-@media print{.qcf-cb.act:hover{background:#fff}.qcf-page{min-height:0!important;width:auto!important}.qcf-sheet tr{break-inside:avoid;page-break-inside:avoid}}
+@media print{.qcf-cb.act:hover{background:#fff}.qcf-page{overflow-x:clip;min-height:0!important;width:auto!important}.qcf-sheet tr{break-inside:avoid;page-break-inside:avoid}}
 ${PAGE_CSS}`;
 
 const BORDER = {
@@ -81,9 +82,25 @@ function enlargeMasticChecklist(layout) {
   return {...layout,rows,page:{...layout.page,fontScale:.9,margins:{l:.29,r:.29,t:.3,b:.32}}};
 }
 
+// PYC và BBNT chất lượng: thu lề và giữ chữ gần cỡ thật để bản in không bị nhỏ (cột co lại cho vừa bề ngang giấy).
+const LARGE_PRINT = {
+  'quality/pyc': { fontScale: 1.05, margins: { l: .4, r: .2, t: .3, b: .3 }, widen: { 0: 8, 2: 18, 3: -20, 4: -14, 5: -10, 6: -10, 8: 10, 9: 10, 10: -24 } },
+  'quality/bbnt': { fontScale: 1, margins: { l: .35, r: .15, t: .25, b: .2 }, widen: { 0: 6, 5: -4, 6: 4, 7: 1, 8: 0, 9: -4, 10: -24 }, maxRow: 19, rowH: { 4: 20, 5: 26, 6: 26, 40: 22, 43: 22, 45: 52 } },
+};
+const enlargePrint = (layout) => {
+  const large = LARGE_PRINT[layout.id];
+  if (!large) return layout;
+  const { widen = {}, rowH = {}, maxRow, ...page } = large;
+  // Bỏ dấu ` thừa của Sheet gốc (nằm sát ngày, co cột thì đè lên chữ).
+  const cells = layout.cells.filter((c) => String(c.v ?? '').trim() !== '`');
+  // Dòng chữ thường 20px thu còn 19px, bớt khoảng trắng để chữ to mà vẫn đủ 1 trang.
+  const rows = layout.rows.map((h, i) => rowH[i] ?? (maxRow && h === 20 ? maxRow : h));
+  return { ...layout, cells, rows, cols: layout.cols.map((w, i) => w + (widen[i] || 0)), page: { ...layout.page, ...page } };
+};
+
 export default function SheetForm({ layout, values, checks = {}, onToggle = null, keyPrefix = null, wrapPage = null, omitMasticAppendix = false }) {
   if (!layout) return null;
-  layout=enlargeMasticChecklist(layout);
+  layout=enlargePrint(enlargeMasticChecklist(layout));
   // Hai dòng phụ lục ở cuối mẫu BBNT, sau toàn bộ khu vực chữ ký.
   if (omitMasticAppendix && layout.id === 'quality/bbnt') {
     layout = { ...layout, rows: layout.rows.slice(0, 47) };
@@ -112,7 +129,7 @@ export default function SheetForm({ layout, values, checks = {}, onToggle = null
   // Hệ số an toàn: dòng có chữ dài tự xuống dòng nên thực tế cao hơn chiều cao khai báo; chừa thêm chút để không tràn sang trang sau
   const SAFE_H = pg.fontScale ? 0.975 : 0.94;
   // fontScale: phiếu giữ cỡ chữ gần đúng file gốc, bề ngang vừa giấy bằng cách co cột thay vì thu nhỏ cả trang.
-  const zoom = Math.min(1, pg.fontScale || printableW / tableW, fitOnePageTall ? (printableH * SAFE_H) / tableH : Infinity);
+  const zoom = Math.min(Math.max(1, pg.fontScale || 1), pg.fontScale || printableW / tableW, fitOnePageTall ? (printableH * SAFE_H) / tableH : Infinity);
 
   // Phiếu cao bị giới hạn chiều cao nên còn dư chiều ngang: giãn các cột ra hai bên (tối đa 1,3 lần) cho kín khổ giấy
   const kx = pg.fontScale ? printableW / (tableW * zoom) : zoom < 1 ? Math.max(1, Math.min(1.3, printableW / (tableW * zoom))) : 1;
@@ -156,6 +173,11 @@ export default function SheetForm({ layout, values, checks = {}, onToggle = null
           content = wording(displayValue(layout.id.startsWith('sunset-') ? raw ?? e.v : raw, st && st.nf));
         }
       }
+      // Dòng chấm "Các ý kiến khác" của BBNT dài quá mép phải nên cắt bớt.
+      if (layout.id === 'quality/bbnt' && r === 39 && typeof content === 'string') content = content.slice(0, -6);
+      if (layout.id === 'quality/bbnt' && r === 39 && Array.isArray(content)) content = e.rt.map((run, i) => <span key={i} style={fontCss(run)}>{i === e.rt.length - 1 ? run.t.slice(0, -6) : run.t}</span>);
+      // Số xám mờ ở ô K của PYC/BBNT là STT dòng (ô chọn phiếu trong Sheet gốc) — không in ra.
+      if (!layout.id.startsWith('sunset-') && st?.f?.c === '#b7b7b7') content = null;
       if (!props.style) props.style = cellCss(st, numberLike);
       if (layout.id === 'quality/mastic' && r === 1 && c === 5) props.style.background = '#fff';
       // Excel lưu viền phải ở ô cuối của vùng gộp. Giữ viền khi vẽ ô neo.

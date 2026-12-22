@@ -200,87 +200,154 @@ export const tron = (a, rnd = Math.random) => {
   for (let i = r.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [r[i], r[j]] = [r[j], r[i]]; }
   return r;
 };
-const HU = new Set(('và là của các những một có được không trong cho với để từ này đó khi thì mà ở về theo đã đang sẽ cũng như hay hoặc bởi vì nên nếu do tại trên dưới sau trước ra vào lên xuống đến tới rất nhiều ít hơn nhất mọi mỗi cả chỉ vẫn còn lại nữa rằng gì nào đây kia ấy nó họ ta chúng tôi mình phải cần thể bị qua giữa bằng nhau khác cùng tức ví dụ vậy thế việc sự cái con người điều nhưng tuy song đều hai ba bốn năm số thứ nhằm thông gồm làm luôn khi').split(' '));
 const thuong = (s) => s.toLowerCase();
-const XAU = /^(đây|đó|điều|nó|họ|đấy|này|tuy|nếu|khi|vì|do|nhưng|như|theo|trong|với|để|từ|và|hay|hoặc|tức|có|không|chúng|ta|cũng|mà|bởi|còn|song|ở|đồng thời|ngoài|mặt|vậy|cho|đến|trên|bên|thứ|một là|hai là|ba là|ông|bà|thực chất|kết quả|sở dĩ|\d)/i;
+const hoa = (s) => s[0].toUpperCase() + s.slice(1);
+// Cặp ý trái nhau, dùng để đổi một câu đúng trong bài thành một nhận định sai.
+const TRAI = [['cái chung', 'cái riêng'], ['nguyên nhân', 'kết quả'], ['tất nhiên', 'ngẫu nhiên'], ['bản chất', 'hiện tượng'], ['nội dung', 'hình thức'],
+  ['vật chất', 'ý thức'], ['tồn tại xã hội', 'ý thức xã hội'], ['lực lượng sản xuất', 'quan hệ sản xuất'], ['cơ sở hạ tầng', 'kiến trúc thượng tầng'],
+  ['lý luận', 'thực tiễn'], ['khách quan', 'chủ quan'], ['duy vật', 'duy tâm'], ['biện chứng', 'siêu hình'], ['định tính', 'định lượng'],
+  ['trực tiếp', 'gián tiếp'], ['bên trong', 'bên ngoài'], ['giống nhau', 'khác nhau'], ['tăng', 'giảm'], ['trước khi', 'sau khi'], ['tối đa', 'tối thiểu'], ['tích cực', 'tiêu cực']];
+const DOI = [['không phụ thuộc vào', 'phụ thuộc vào'], ['phụ thuộc vào', 'không phụ thuộc vào'], ['không thể', 'có thể'], ['chưa đủ', 'đã đủ'], ['chưa', 'đã'], ['có thể', 'không thể'],
+  ['quyết định', 'không quyết định'], ['luôn luôn', 'không bao giờ'], ['cần phải', 'không cần'], ['không cần', 'cần'], ['cần', 'không cần']];
+const rx = (t, co = 'iu') => new RegExp(`(?<!\\p{L})${t}(?!\\p{L})`, co);
+const thay = (s, a, b) => s.replace(rx(a), (m) => (m[0] === m[0].toLowerCase() ? b : hoa(b)));
+function lamSai(s) {
+  const ra = [];
+  if ((s.match(rx('(không|chưa)', 'giu')) || []).length > 1) return ra; // phủ định hai lần, đổi nữa thì rối nghĩa
+  for (const [a, b] of TRAI) {
+    const x = rx(a).test(s), y = rx(b).test(s);
+    // Câu có cả hai vế thì đổi chỗ có thể vẫn đúng ("lý luận và thực tiễn"), nên bỏ qua.
+    if (x !== y && s.match(rx(x ? a : b, 'giu')).length === 1) ra.push(thay(s, x ? a : b, x ? b : a));
+  }
+  for (const [a, b] of DOI) {
+    if (!rx(a).test(s)) continue;
+    if (a === 'quyết định' && !/(?<!\p{L})quyết định (sự|đến|tới|khả năng|\p{L}+ thức|bản chất|xu hướng)/iu.test(s)) continue;
+    if (/(có|không|chưa|đã|góp phần|điều kiện để|trước khi|chỉ)$/iu.test(s.slice(0, s.search(rx(a))).trim())) continue;
+    ra.push(thay(s, a, b)); break;
+  }
+  return ra;
+}
+// Câu phải tự đứng được khi tách khỏi bài: không trỏ về câu trước, không phải lời dẫn hay lời thoại.
+const PHU = /^(đây|đó|điều (này|đó|ấy)|nó|họ|cậu|hắn|nàng|đấy|này|tuy|nhưng|và|hay|hoặc|tức|cũng|mà|còn|song|vậy|như vậy|kết luận|tuy nhiên|do đó|vì vậy|vì thế|bởi vậy|ngược lại|ngoài ra|đồng thời|ví dụ|chẳng hạn|sau đó|khi đó|lúc này|ở đây|đến đây|một là|hai là|ba là|thứ (nhất|hai|ba|tư)|lần thứ|giả sử|mời|hãy|xem|ta bắt đầu|hôm nay|bây giờ)(?!\p{L})/iu;
+const TRO = /(?<!\p{L})(ấy|này|đó|kia|nói trên|vừa nêu|dưới đây|sau đây|anh chị|chúng tôi|chúng ta|các bạn|kính thưa|trên sơ đồ|cậu|hắn|nàng|tôi|đề tài|slide|hình \d|bảng \d|nhà xuất bản|nxb|chương \d)(?!\p{L})/iu;
+const tuDung = (s) => !PHU.test(s) && !/^(có thể|không|cần|phải|xem|kiểm tra|kiểm soát|đối chiếu|xác định)\s/i.test(s) && !/, (nó|họ) /.test(s) && !TRO.test(s) && !/(?<!\p{L})trên(,|$)/iu.test(s) && (s.match(/“/g) || []).length === (s.match(/”/g) || []).length;
 
 export function taoCau(van, soCau, soChon) {
-  // "C. Mác", "V.I. Lênin": dấu chấm viết tắt không phải hết câu.
-  const cau = [...new Set(van.replace(/(?<!\p{L})(\p{Lu}|Ph|TS|PGS|GS|Tr|Nxb)\.\s*(?=\p{Lu})/gu, '$1.').split(/\n+|(?<=[.!?…])\s+(?=[\p{Lu}“"])/u).map((s) => s.replace(/\s+/g, ' ').replace(/^[\s\-–•+*.\d)]+/, '').trim())
-    .filter((s) => s.length >= 45 && s.length <= 280 && /[.;…]$/.test(s) && !/[?]/.test(s) && /^\p{Lu}/u.test(s)))];
-  const viTri = new Map(cau.map((s, i) => [s, i]));
-
-  // Thuật ngữ: cụm 2-4 tiếng lặp lại, hai bên thay đổi (để không cắt giữa từ).
-  const cum = new Map();
-  for (const s of cau) {
-    for (const v of s.split(/[,;:.()“”"!?…–\-\/]+/)) {
-      const t = v.trim().split(/\s+/).filter(Boolean);
-      for (let n = 2; n <= 4; n++) for (let i = 0; i + n <= t.length; i++) {
-        const w = t.slice(i, i + n), k = thuong(w.join(' '));
-        if (HU.has(thuong(w[0])) || HU.has(thuong(w[n - 1])) || w.some((x) => !/^\p{L}+$/u.test(x) || x.length < 2)) continue;
-        const e = cum.get(k) || { k, n, d: 0, tr: {}, ph: {}, mat: {} };
-        const cong = (o, x) => { o[x] = (o[x] || 0) + 1; };
-        e.d++; cong(e.tr, i ? thuong(t[i - 1]) : `^${e.d}`); cong(e.ph, i + n < t.length ? thuong(t[i + n]) : `$${e.d}`);
-        if (i) cong(e.mat, w.join(' '));
-        cum.set(k, e);
-      }
+  // Tách bài thành câu, nhớ câu nằm dưới đề mục nào. "C. Mác", "V.I. Lênin": dấu chấm viết tắt không phải hết câu.
+  const cau = [], nhan = [];
+  let muc = '', dongTruoc = '';
+  for (const [tho, cot] of van.split(/\n+/).flatMap((l) => l.split(/\t+/).map((x, i) => [x, i]))) { // cot > 0: ô bảng, cùng hàng với nhãn bên trái
+    const d = tho.replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').replace(/^[\s\-–•+*]+/, '').trim();
+    if (!d) continue;
+    if (/^tài liệu tham khảo/i.test(d)) break;
+    const hetCau = /[.;…:]$/.test(d);
+    if (!hetCau) {
+      const t = d.replace(/^([\dIVX]+[.)]\s*)+/, '');
+      if (t.length >= 6 && t.length <= 110) muc = t;
+      dongTruoc = t; continue;
     }
+    const cs = d.replace(/(?<!\p{L})(\p{Lu}|Ph|TS|PGS|GS|Tr|Nxb|TP)\.\s*(?=\p{Lu})/gu, '$1.').split(/(?<=[.!?…;])\s+(?=[\p{Lu}“"])/u).map((s) => s.replace(/^[\d.)\s]+(?=\p{L})/u, '').trim());
+    // Ô bảng hoặc mục nhỏ: một nhãn ngắn, ngay dưới là lời giải thích.
+    if (dongTruoc && dongTruoc.length <= 60 && cs[0].length >= 30 && cs[0].length <= 190 && !/[?]$/.test(cs[0]) && !TRO.test(cs[0])) nhan.push({ x: dongTruoc, y: cs[0], vt: cau.length, muc, bang: cot > 0 });
+    dongTruoc = '';
+    for (const s of cs) if (s.length >= 25 && s.length <= 260 && /^[\p{Lu}“"]/u.test(s) && !/[?!:]$/.test(s) && !cau.some((c) => c.s === s)) cau.push({ s, muc, vt: cau.length });
   }
-  const nguong = cau.length > 150 ? 4 : 2;
-  // Một tiếng đứng cạnh chiếm quá 40% số lần thì cụm này đang bị cắt giữa chừng.
-  const tron2 = (o, d) => Math.max(...Object.values(o)) <= Math.max(1, d * 0.4);
-  const thuat = [...cum.values()].filter((e) => e.d >= nguong && tron2(e.tr, e.d) && tron2(e.ph, e.d));
-  const mat = (e) => Object.entries(e.mat).sort((a, b) => b[1] - a[1])[0]?.[0] || e.k; // giữ chữ hoa của tên riêng
-  const laThuat = new Set(thuat.map((e) => e.k));
+  const gon = (s) => s.replace(/[.;…\s]+$/, '');
   const dung = [];
+  const them = (loai, c, khoa, q, d, n) => { if (n.length >= soChon - 1) dung.push({ loai, vt: c.vt, khoa: thuong(khoa), q, d, n: n.slice(0, soChon - 1) }); };
+  // Đáp án nhiễu: dài gần bằng đáp án đúng, không trùng ý.
+  const tu = (s) => new Set(thuong(s).match(/\p{L}{2,}/gu) || []);
+  const trung = (a, b) => { const x = tu(a), y = tu(b); let k = 0; x.forEach((w) => { if (y.has(w)) k++; }); return k / Math.max(1, Math.min(x.size, y.size)); };
+  const nhieu = (d, ds) => {
+    const ra = [];
+    for (const s of tron(ds.filter((y) => trung(y, d) < 0.6).sort((a, b) => Math.abs(a.length - d.length) - Math.abs(b.length - d.length)).slice(0, soChon * 3))) if (!ra.some((r) => trung(r, s) > 0.7)) ra.push(s);
+    return ra;
+  };
 
-  // Dạng 1: "X là ..." hỏi đúng định nghĩa.
+  // Thêm một đáp án là chính ý đúng bị đổi nghĩa, để phải đọc kỹ mới phân biệt được.
+  const kem = (d, ds) => [...tron(lamSai(d)).slice(0, 1), ...nhieu(d, ds)];
+
+  // 1. Định nghĩa: hỏi xuôi "X là gì?" và hỏi ngược "Khái niệm nào...?"
   const dn = [];
-  for (const s of cau) {
-    const m = /^(.{4,70}?)\s+(là|được hiểu là|bao gồm|gồm có)\s+(.{25,170})[.;…]$/u.exec(s);
-    if (!m || XAU.test(m[1]) || /[,:;(]/.test(m[1]) || m[1].split(' ').length > 9 || /^(không|do|vì|rất|đã|sẽ|ở|nhờ|để)\b/i.test(m[3])) continue;
-    const x = thuong(m[1]);
-    if (/(^|\s)(đã|đang|sẽ|còn|không|chỉ|cũng|được|bị|phải|vẫn|mà|coi|xem|đây|đó|này|ấy|và|chính)(\s|$)/.test(x)) continue;
-    if (!laThuat.has(x) && !(/^(sự|mối|bản chất|nguồn gốc|vai trò|đặc trưng|đặc điểm|quy luật|phép|chủ nghĩa|phạm trù|khái niệm|phương pháp|học thuyết|mục đích|mục tiêu|nguyên tắc|chức năng|nội dung|đối tượng) /.test(x) && x.split(' ').length <= 8)) continue;
-    dn.push({ s, x: m[1].replace(/[“”"]/g, ''), v: m[2], y: m[3] });
+  for (const c of cau) {
+    const m = /^(?:Trong [^,]{4,60}, )?(.{3,60}?)\s+(là|được hiểu là|bao gồm|gồm)\s+(.{18,190})$/u.exec(gon(c.s));
+    if (!m || PHU.test(m[1]) || TRO.test(m[1] + ' ' + m[3]) || /[,:;(“"]/.test(m[1]) || m[1].split(' ').length > 6) continue;
+    if (/(^|\s)(đã|đang|sẽ|còn|không|chỉ|cũng|được|bị|phải|vẫn|mà|mang|vừa|coi|xem|và|chính|có|thấy|cho|khi|nếu|muốn|vì|do|ô|cả|câu hỏi|số liệu|mỗi|một|hai|ba|những|các|tại|ở|theo|với|từ)(\s|$)/iu.test(m[1]) || /^(không|do|vì|rất|đã|sẽ|ở|nhờ|để|một trong)(\s|$)|như thế nào|vì sao/i.test(m[3])) continue;
+    dn.push({ c, x: m[1], gom: /gồm/.test(m[2]), y: m[3] });
   }
   for (const d of dn) {
-    const gom = /gồm/.test(d.v);
-    const nhieu = dn.filter((e) => e !== d && /gồm/.test(e.v) === gom && thuong(e.x) !== thuong(d.x) && e.y !== d.y)
-      .sort((a, b) => Math.abs(a.y.length - d.y.length) - Math.abs(b.y.length - d.y.length)).slice(0, (soChon - 1) * 2);
-    if (nhieu.length >= soChon - 1) dung.push({ vt: viTri.get(d.s), khoa: thuong(d.x), uu: 0, q: `Theo tài liệu, “${d.x}” ${gom ? 'gồm' : 'là'}:`, d: d.y, n: tron(nhieu).slice(0, soChon - 1).map((e) => e.y) });
+    const khac = dn.filter((e) => e.gom === d.gom && thuong(e.x) !== thuong(d.x));
+    them('dn', d.c, d.x, d.gom ? `${hoa(d.x)} gồm những gì?` : `Theo tài liệu, “${d.x}” là gì?`, d.y, kem(d.y, khac.map((e) => e.y)));
+    if (!d.gom && !thuong(d.y).includes(thuong(d.x))) them('kn', d.c, d.x, `Khái niệm nào được mô tả như sau: “${hoa(d.y)}”?`, d.x, tron([...new Set(khac.filter((e) => !e.gom).map((e) => e.x))]));
   }
-  // Dạng 2: điền vào chỗ trống.
-  for (const s of cau) {
-    const l = thuong(s);
-    const e = thuat.filter((x) => new RegExp(`(?<!\\p{L})${x.k}(?!\\p{L})`, 'u').test(l)).sort((a, b) => b.n - a.n || b.d - a.d)[0];
-    if (!e || s.length < 60) continue;
-    const nhieu = thuat.filter((x) => x.k !== e.k && x.n === e.n && !l.includes(x.k) && !x.k.split(' ').every((w) => e.k.includes(w)))
-      .sort((a, b) => Math.abs(a.d - e.d) - Math.abs(b.d - e.d)).slice(0, soChon * 4);
-    if (nhieu.length < soChon - 1) continue;
-    dung.push({ vt: viTri.get(s), khoa: e.k, uu: e.n >= 3 ? 1 : 2, q: `Điền vào chỗ trống: ${s.replace(new RegExp(`(?<!\\p{L})${e.k}(?!\\p{L})`, 'giu'), '……')}`, d: mat(e), n: tron(nhieu).slice(0, soChon - 1).map(mat) });
+  // 2. Nhãn và lời giải thích trong bảng.
+  const vanThuong = thuong(van);
+  for (const c of nhan) {
+    const hoi = /^(vì sao|tại sao|làm thế nào|thế nào).*\?$/iu.test(c.x), x = thuong(c.x);
+    // Chỉ hỏi nhãn là khái niệm của bài (được nhắc nhiều lần), không hỏi tên đề mục.
+    if (hoi ? !c.bang : (x.split(' ').length > 4 || /[\d.:?]/.test(x) || vanThuong.split(x).length < 4 || thuong(c.y).includes(x))) continue;
+    const khac = nhan.filter((e) => thuong(e.x) !== x);
+    them('nh', c, c.x, hoi ? `Để trả lời câu hỏi “${c.x}”, tài liệu hướng dẫn điều gì?` : `Đâu là ví dụ hoặc mô tả đúng về “${c.x}”?`, gon(c.y), nhieu(gon(c.y), khac.map((e) => gon(e.y))));
   }
+  // 3. Điều kiện và mục đích: "Nếu X, Y", "Muốn X, cần Y", "Sau khi X, Y".
+  const dk = [];
+  for (const c of cau) {
+    const m = /^(Nếu|Muốn|Để|Khi|Sau khi|Trước khi)\s+([^,]{12,120}),\s+(?:thì\s+)?(.{18,170})$/u.exec(gon(c.s));
+    if (m && !TRO.test(`${m[2]} ${m[3]}`) && !PHU.test(m[3]) && !rx('(cần|phải)').test(m[2]) && !/^(còn là|còn)\s/.test(m[2]) && !/(vì sao|thế nào|hay không|chưa)$/i.test(m[3])) dk.push({ c, k: m[1], x: m[2], y: m[3], can: /^(ta |chúng ta |người \p{L}+ |kỹ sư )?(cần|phải|nên)\s/iu.test(m[3]) });
+  }
+  for (const d of dk) {
+    const cung = dk.filter((e) => e !== d && e.can === d.can).map((e) => e.y), ds = nhieu(d.y, cung);
+    if (ds.length < soChon - 1) ds.push(...nhieu(d.y, dk.filter((e) => e.can !== d.can).map((e) => e.y)));
+    them('dk', d.c, d.x, `Theo tài liệu, ${thuong(d.k)} ${d.x} thì ${d.can ? 'cần làm gì' : 'nhận định nào đúng'}?`, d.y, [...tron(lamSai(d.y)).slice(0, 1), ...ds]);
+  }
+  // 4. Nhận định đúng, nhận định sai: đáp án sai là câu trong bài đã bị đổi ý.
+  const nd = cau.filter((c) => c.s.length >= 45 && c.s.length <= 210 && tuDung(c.s) && !/^\p{Lu}\p{L}*\s(\p{Lu}\p{L}*\s)+/u.test(c.s)).map((c) => ({ ...c, sai: lamSai(gon(c.s)) }));
+  const doi = nd.filter((c) => c.sai.length);
+  const gan = (c, ds) => tron(ds.filter((e) => e !== c && e.s !== c.s && trung(e.s, c.s) < 0.7)).sort((a, b) => Math.floor(Math.abs(a.vt - c.vt) / 8) - Math.floor(Math.abs(b.vt - c.vt) / 8)).slice(0, soChon - 1);
+  const ve = (c, g) => (c.muc && !/\?$/.test(c.muc) && g.every((e) => e.muc === c.muc) ? `Về “${c.muc}”, nhận định nào sau đây` : 'Nhận định nào sau đây');
+  for (const c of nd) { const g = gan(c, doi); them('dung', c, `d${c.vt}`, `${ve(c, g)} đúng với tài liệu?`, gon(c.s), g.map((e) => tron(e.sai)[0])); }
+  for (const c of doi) { const g = gan(c, nd); them('sai', c, `s${c.vt}`, `${ve(c, g)} KHÔNG đúng với tài liệu?`, tron(c.sai)[0], g.map((e) => gon(e.s))); }
 
-  // Rải đều khắp tài liệu, mỗi câu gốc một lần, một thuật ngữ không hỏi quá hai lần.
-  const chon = [], dem = {}, daVt = new Set();
-  const nhom = Array.from({ length: soCau }, () => []);
-  dung.forEach((x) => nhom[Math.min(soCau - 1, Math.floor((x.vt / cau.length) * soCau))].push(x));
-  const lay = (x) => {
-    if (!x || chon.length >= soCau || daVt.has(x.vt) || (dem[x.khoa] || 0) >= 2) return false;
-    daVt.add(x.vt); dem[x.khoa] = (dem[x.khoa] || 0) + 1; chon.push(x); return true;
+  // Mỗi câu văn hỏi một lần, mỗi khái niệm tối đa hai lần, câu nhận định không quá nửa đề, rải đều cả bài.
+  const chon = [], dem = {}, daVt = new Set(), soLoai = {}, daDung = new Set();
+  const MUC = { dk: 0, dn: 0, kn: 0, nh: 0, dung: 2, sai: 2 }, HAN = { dung: Math.ceil(soCau * 0.3), sai: Math.ceil(soCau * 0.25) };
+  const lay = (x, noi) => {
+    if (chon.length >= soCau || daVt.has(x.vt) || (dem[x.khoa] || 0) >= 2 || daDung.has(x.d) || (!noi && (soLoai[x.loai] || 0) >= (HAN[x.loai] ?? soCau))) return false;
+    daVt.add(x.vt); daDung.add(x.d); dem[x.khoa] = (dem[x.khoa] || 0) + 1; soLoai[x.loai] = (soLoai[x.loai] || 0) + 1; chon.push(x); return true;
   };
-  for (const g of nhom) tron(g).sort((a, b) => a.uu - b.uu).some(lay);
-  for (const x of tron(dung).sort((a, b) => a.uu - b.uu)) lay(x);
+  const tong = Math.max(1, cau.length), nhom = Array.from({ length: soCau }, () => []);
+  dung.forEach((x) => nhom[Math.min(soCau - 1, Math.floor((x.vt / tong) * soCau))].push(x));
+  for (const g of nhom) tron(g).sort((a, b) => MUC[a.loai] - MUC[b.loai]).some((x) => lay(x));
+  const con = tron(dung).sort((a, b) => MUC[a.loai] - MUC[b.loai]);
+  for (const x of con) lay(x);
+  for (const x of con) lay(x, true);
   return chon.sort((a, b) => a.vt - b.vt).map((x) => {
     const o = tron([x.d, ...x.n]);
-    return { q: x.q, o: o.map((s) => s[0].toUpperCase() + s.slice(1)), a: o.indexOf(x.d) };
+    return { q: x.q, o: o.map(hoa), a: o.indexOf(x.d) };
   });
 }
 
-export const cauLenhAI = (soCau, soChon) => `Dựa hoàn toàn vào file Word tôi đính kèm, hãy soạn ${soCau} câu hỏi trắc nghiệm tiếng Việt, mỗi câu ${soChon} đáp án và chỉ 1 đáp án đúng.
-Yêu cầu: hỏi vào ý chính, rải đều cả tài liệu; đáp án sai phải hợp lý, dài gần bằng đáp án đúng; vị trí đáp án đúng thay đổi; không hỏi điều không có trong tài liệu.
+// Bài ngắn thì kèm luôn nội dung vào câu lệnh, chỉ cần dán một lần.
+export const kemNoiDung = (van) => van.length <= 60000;
+export const cauLenhAI = (soCau, soChon, van = '') => `Bạn là giảng viên ra đề. Dựa hoàn toàn vào ${kemNoiDung(van) ? 'NỘI DUNG BÀI ở cuối tin nhắn này' : 'file tôi đính kèm'}, hãy soạn ${soCau} câu hỏi trắc nghiệm tiếng Việt, mỗi câu ${soChon} đáp án và chỉ 1 đáp án đúng.
+Yêu cầu:
+- KHÔNG ra dạng điền vào chỗ trống, không hỏi học thuộc câu chữ.
+- Khoảng 30% câu hiểu khái niệm, 40% câu tình huống thực tế ngắn (nêu sự việc rồi hỏi nên hiểu hoặc xử lý thế nào), 30% câu so sánh, tìm nguyên nhân hoặc phát hiện lập luận sai.
+- Câu hỏi đọc riêng vẫn hiểu, không viết "theo đoạn trên".
+- Đáp án sai phải là lỗi hiểu nhầm hay gặp, cùng kiểu câu và dài gần bằng đáp án đúng. Không dùng "Tất cả đều đúng", "Cả A và B".
+- Rải đều cả bài, không lặp ý, vị trí đáp án đúng thay đổi, không hỏi điều không có trong bài.
 Chỉ trả về đúng mẫu sau, không thêm chữ nào khác:
 
 Câu 1: Nội dung câu hỏi
 ${'ABCDEFGH'.slice(0, soChon).split('').map((c) => `${c}. Nội dung`).join('\n')}
-Đáp án: B`;
+Đáp án: B${van && kemNoiDung(van) ? `\n\nNỘI DUNG BÀI:\n${van}` : ''}`;
+
+// Tên lấy từ tên file hay có gạch dưới: Bai_giang_Triet -> Bai giang Triet.
+export const tenDe = (s) => String(s || '').replace(/_+/g, ' ').trim();
+
+// Thời gian làm bài chia đều cho số câu.
+export const giayMoiCau = (phut, soCau) => (phut * 60) / soCau;
+export const chuMoiCau = (phut, soCau) => {
+  const g = Math.floor(giayMoiCau(phut, soCau)), m = Math.floor(g / 60), d = g % 60;
+  return [m && `${m} phút`, (d || !m) && `${d} giây`].filter(Boolean).join(' ');
+};

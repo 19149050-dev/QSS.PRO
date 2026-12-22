@@ -158,3 +158,30 @@ test('bảng Đầu vào dùng đúng cùng quy tắc tên BCE với phiếu G9'
   }
   assert.match(renderToStaticMarkup(render(col,{...row,khoi:'G8'})),/Nguyễn Viết Phước/);
 });
+
+test('ô STT của dòng đầu bộ hiện số thứ tự bộ, dòng trần/tường để trống', async () => {
+  const {createRequire} = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const {transformSync} = require('next/dist/build/swc');
+  const React = require('react');
+  const {renderToStaticMarkup} = require('react-dom/server');
+  const src=readFileSync(new URL('../Views/QcRecordsView.jsx',import.meta.url),'utf8');
+  const setNo=src.slice(src.indexOf('  const setNoOf ='),src.indexOf('  const rowNo ='));
+  const expression=setNo+src.slice(src.indexOf('  const renderCell ='),src.indexOf('  const SaveBadge ='));
+  const f=transformSync(expression,{jsc:{parser:{syntax:'ecmascript',jsx:true},transform:{react:{runtime:'classic'}}}}).code;
+  const render = new Function('React','sunset','kind','splitMastic','filledRows','GROUP_HEAD_KEYS',f+'; return renderCell;')(
+    React,false,'quality',true,[{id:'a'},{id:'b'}],new Set()
+  );
+  const text=r=>renderToStaticMarkup(render({key:'stt',type:'stt'},r)).replace(/<[^>]*>/g,'');
+  assert.equal(text({id:'group:a',groupHead:true,stt:''}),'1');
+  assert.equal(text({id:'group:b',groupHead:true,stt:''}),'2');
+  assert.equal(render({key:'stt',type:'stt'},{id:'a',groupSub:true,stt:'0002'}),null);
+  assert.equal(text({id:'trong',stt:'0070'}),'0070');
+});
+
+test('nhập số bộ cần in: khoảng, số lẻ, đảo chiều, rỗng', async () => {
+  const {parseSetNumbers} = await import('./qcConfig.js');
+  assert.deepEqual([...parseSetNumbers('1-3, 5')],[1,2,3,5]);
+  assert.deepEqual([...parseSetNumbers('3 - 2 7')],[2,3,7]);
+  assert.deepEqual([...parseSetNumbers('')],[]);
+});

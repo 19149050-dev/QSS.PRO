@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Download, ExternalLink, File, FileAudio, FileImage, FileSpreadsheet, FileText, Folder, Loader2, Presentation, RefreshCw, Search, Upload } from 'lucide-react';
+import BaiTrinhChieu from '@/components/study/BaiTrinhChieu';
 
 const TEN_MON = {
   triet: 'Triết học',
@@ -108,6 +109,8 @@ export default function StudyDocsView({ mon }) {
           </div>
         )}
       </header>
+
+      <BaiTrinhChieu mon={mon} />
 
       {loi && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">

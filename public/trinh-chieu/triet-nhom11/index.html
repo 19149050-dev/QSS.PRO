@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dưới tán đa, trước ngày bàn giao · Nhóm 11</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-view="lake">
+<main id="stage">
+  <canvas id="bg" width="1920" height="1080"></canvas>
+  <div id="shade"></div>
+  <div id="canopy"></div>
+  <div id="content"></div>
+  <canvas id="fx" width="1920" height="1080"></canvas>
+  <div id="crumb"></div>
+  <div id="assume" hidden>Tình huống giả định</div>
+  <button id="skip" data-act="skip" hidden>Bỏ qua chuyển động ⏭</button>
+  <div id="toast"></div>
+
+  <section id="sources" hidden>
+    <h2>Nguồn nội dung</h2><ol></ol>
+    <p>Hình ảnh và âm thanh: vẽ / tổng hợp bằng mã của bản trình chiếu, không dùng tài nguyên ngoài.</p>
+    <button data-act="close">Đóng (Esc)</button>
+  </section>
+
+  <section id="start">
+    <p class="kicker">Triết học cao học · Nhóm 11</p>
+    <h1>Dưới tán đa,<br>trước ngày bàn giao</h1>
+    <div class="actions">
+      <button data-act="resume" hidden></button>
+      <button data-act="start">Bắt đầu trình chiếu</button>
+      <button data-act="rehearse" class="ghost">Chế độ tập (tự chạy 20 phút)</button>
+      <button data-act="print" class="ghost">Bản in</button>
+    </div>
+    <label><input type="checkbox" id="reduce"> Giảm chuyển động</label>
+    <p class="keys">Tiến: Space / Enter / → / PageDown · Lùi: ← / PageUp · F toàn màn hình · M âm thanh · T tán cây · P cửa sổ người nói</p>
+  </section>
+</main>
+<script src="js/data.js"></script>
+<script src="js/tree.js"></script>
+<script src="js/visuals.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

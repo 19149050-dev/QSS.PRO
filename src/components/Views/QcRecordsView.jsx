@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS, SETTINGS_FIELDS, LIST_DEFS, MATERIAL_COLUMNS, QUALITY_COLUMNS, FORM_TABS,
-  mergeLists, completeMasticPairs, computeRows, masticPackageFor, cauKienPart, newRow, fmtDMY, addDays, groupMembers, groupFormRow, masticAcceptanceDate, MASTIC_PACKAGES, isSingleMasticPackage, masticPackageModes, masticDossierFormIds, makeMasticPackageRows, withQcBceSigner
+  mergeLists, completeMasticPairs, computeRows, masticPackageFor, cauKienPart, newRow, fmtDMY, addDays, groupMembers, groupFormRow, masticAcceptanceDate, parseSetNumbers, MASTIC_PACKAGES, isSingleMasticPackage, masticPackageModes, masticDossierFormIds, makeMasticPackageRows, withQcBceSigner
 } from '@/components/qc/qcConfig';
 import SunsetRecords from '@/components/qc/SunsetRecords';
 import { summarizeQcFloors } from '@/components/qc/qcFloorSummary.mjs';
@@ -675,6 +675,20 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
   const batchOptions = [...new Set(filledRows.map((r) => r[batchKey] || '').filter(Boolean))].sort((x, y) => x.localeCompare(y, 'vi', { numeric: true }));
   const batchSelected = batchPick && batchOptions.includes(batchPick) ? batchPick : (currentFormRow?.[batchKey] || batchOptions[0] || '');
   const batchRows = filledRows.filter((r) => (r[batchKey] || '') === batchSelected);
+  // In các bộ phiếu do người dùng tự tick chọn
+  const [pickOpen, setPickOpen] = useState(false);
+  const [pickedIds, setPickedIds] = useState([]);
+  const pickedRows = filledRows.filter((r) => pickedIds.includes(r.id));
+  // Số thứ tự bộ (1, 2, 3...) theo thứ tự trong bảng Đầu vào, không đổi khi đang tìm kiếm
+  const setNoOf = (r) => filledRows.findIndex((x) => x.id === (r.groupHead ? r.id.slice('group:'.length) : r.id)) + 1;
+  const rowNo = (r) => (splitMastic ? `Bộ ${setNoOf(r)}` : r.stt);
+  const [pickText, setPickText] = useState('');
+  const pickByText = (text) => {
+    setPickText(text);
+    const nos = parseSetNumbers(text);
+    setPickedIds(filledRows.filter((_, i) => nos.has(i + 1)).map((r) => r.id));
+  };
+  const togglePicked = (id) => { setPickText(''); setPickedIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])); };
 
   // In theo bộ: với mỗi dòng in lần lượt các phiếu trong formIds (vd. vật liệu: 1 PYC → 2 BBNT → 3 Kiểm tra)
   const printForms = async (rowsToPrint, formIds, label, withPlans = false) => {
@@ -730,6 +744,7 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
     w.addEventListener('pagehide', disposePlans, { once: true });
     w.document.close();
   };
+  const printPicked = () => printForms(pickedRows, null, `In ${pickedRows.length} bộ đã chọn`, true);
   const formTabs = sunset ? [
     { id: 'pyc', label: 'PYC' }, { id: 'bbnt', label: 'NTXD' },
     { id: 'mastic1', label: 'Bả lớp 1' }, { id: 'mastic2', label: 'Bả lớp 2' },
@@ -897,6 +912,11 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
         {Object.entries(MASTIC_PACKAGES).map(([id,p])=><option key={id} value={id}>{p.label}</option>)}
       </select>;
     }
+    // Ô STT của dòng đầu bộ (hoặc dòng lẻ là một bộ riêng): số thứ tự bộ, dùng để chọn in theo bộ
+    // Dòng trần/tường bên dưới để trống; STT gốc vẫn còn trong dữ liệu (Google Sheet tự tính STT riêng).
+    if (col.key === 'stt' && splitMastic && r.groupSub) return null;
+    const no = col.key === 'stt' && splitMastic ? setNoOf(r) : 0;
+    if (no) return <div className="px-1.5 py-1 text-[13px] font-bold text-indigo-700" title={`Bộ ${no}${v ? ` · dòng ${v}` : ''}`}>{no}</div>;
     if (r.groupHead) {
       if (!GROUP_HEAD_KEYS.has(col.key)) return null;
       return <div className="px-1.5 py-1 text-[12px] whitespace-pre-wrap">{col.type === 'date' ? fmtDMY(v) : String(v)}</div>;
@@ -1114,12 +1134,13 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
               <select value={currentFormRow?.id || ''} onChange={(e) => setSelectedRowId(e.target.value)} className="px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold max-w-[520px] focus:outline-none focus:ring-2 focus:ring-indigo-400">
                 {filledRows.length === 0 && <option value="">Chưa có dòng nào được nhập</option>}
                 {filledRows.map((r) => (
-                  <option key={r.id} value={r.id}>{r.stt} · {r[meta.mainField]}{kind === 'quality' ? ` · ${r.khoi || ''} T${r.tang || ''}${groupLabel(r)}` : ` · đợt ${r.dot}`} · NT {fmtDMY(r.groupId && !sunset && kind === 'quality' ? masticAcceptanceDate(groupOf(r)) : r.ngayNghiemThu) || '—'} · {r.ipc || 'chưa có IPC'}{isPrinted(r) ? ' · Đã in' : ''}</option>
+                  <option key={r.id} value={r.id}>{rowNo(r)} · {r[meta.mainField]}{kind === 'quality' ? ` · ${r.khoi || ''} T${r.tang || ''}${groupLabel(r)}` : ` · đợt ${r.dot}`} · NT {fmtDMY(r.groupId && !sunset && kind === 'quality' ? masticAcceptanceDate(groupOf(r)) : r.ngayNghiemThu) || '—'} · {r.ipc || 'chưa có IPC'}{isPrinted(r) ? ' · Đã in' : ''}</option>
                 ))}
               </select>
               <button type="button" disabled={formIdx < 0 || formIdx >= filledRows.length - 1} onClick={() => setSelectedRowId(filledRows[formIdx + 1].id)} className="p-2 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40"><ChevronRight className="w-4 h-4" /></button>
               <span className="text-xs text-slate-400">{filledRows.length ? `${formIdx + 1}/${filledRows.length}` : ''}</span>
               <div className="ml-auto flex gap-2">
+                <button type="button" disabled={!filledRows.length} onClick={() => setPickOpen(true)} title="Tick chọn các bộ phiếu cần in" className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"><Printer className="w-4 h-4" />In bộ tự chọn</button>
                 {kind === 'quality' && !sunset && currentFormRow && <button type="button" onClick={() => recordBlock(currentFormRow) ? setScopeOpen(true) : alert('Vui lòng chọn khối có cùng mặt bằng trong hồ sơ.')} className="rounded-xl border border-indigo-300 bg-white px-3 py-2 text-sm font-semibold text-indigo-700">Phạm vi / Light trần</button>}
                 {!isHsqc && (
                   <button type="button" disabled={!currentFormRow || !formIdsFor(currentFormRow).includes(tab)} onClick={() => printForms([currentFormRow], [tab], currentFormLabel)} title="In riêng phiếu đang xem" className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"><Printer className="w-4 h-4" />In phiếu này</button>
@@ -1132,6 +1153,30 @@ function ProjectRecords({kind,meta,selectedProject,projects,setActiveProject,ope
                 <button type="button" disabled={!batchRows.length} onClick={() => printForms(batchRows, null, `In theo ${batchLabel(batchSelected)}`, true)} title={`In danh mục và toàn bộ các bộ phiếu của ${batchName} đã chọn`} className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"><Printer className="w-4 h-4" />In theo {batchName} ({batchRows.length} bộ)</button>
               </div>
             </div>
+            {pickOpen && (
+              <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4" onClick={() => setPickOpen(false)}>
+                <div role="dialog" aria-label="Chọn bộ phiếu cần in" className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 p-4">
+                    <span className="mr-auto font-bold text-slate-700">Chọn bộ phiếu cần in ({pickedRows.length}/{filledRows.length})</span>
+                    {splitMastic && <input autoFocus aria-label="Nhập số bộ cần in" value={pickText} onChange={(e) => pickByText(e.target.value)} placeholder="Số bộ, vd: 1-3, 5" className="w-44 rounded-lg border border-indigo-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />}
+                    <button type="button" onClick={() => { setPickText(''); setPickedIds(filledRows.map((r) => r.id)); }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50">Chọn tất cả</button>
+                    <button type="button" onClick={() => { setPickText(''); setPickedIds([]); }} className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50">Bỏ chọn</button>
+                  </div>
+                  <div className="overflow-auto p-2">
+                    {filledRows.map((r) => (
+                      <label key={r.id} className="flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2 text-sm hover:bg-indigo-50">
+                        <input type="checkbox" className="mt-0.5 h-4 w-4 accent-indigo-600" checked={pickedIds.includes(r.id)} onChange={() => togglePicked(r.id)} />
+                        <span>{rowNo(r)} · {r[meta.mainField]}{kind === 'quality' ? ` · ${r.khoi || ''} T${r.tang || ''}${groupLabel(r)}` : ` · đợt ${r.dot}`} · NT {fmtDMY(r.groupId && !sunset && kind === 'quality' ? masticAcceptanceDate(groupOf(r)) : r.ngayNghiemThu) || '—'} · {r.ipc || 'chưa có IPC'}{isPrinted(r) ? ' · Đã in' : ''}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex justify-end gap-2 border-t border-slate-200 p-4">
+                    <button type="button" onClick={() => setPickOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50">Đóng</button>
+                    <button type="button" disabled={!pickedRows.length} onClick={printPicked} className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"><Printer className="w-4 h-4" />In {pickedRows.length} bộ</button>
+                  </div>
+                </div>
+              </div>
+            )}
             {currentFormRow ? (
               <div className="overflow-auto">
                 {isHsqc ? (
