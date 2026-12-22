@@ -110,7 +110,7 @@ export default function ScopeWorkspace({ currentId, records, block, info, onSave
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div>
-          <div className="text-xs font-bold uppercase tracking-widest text-indigo-600">QSS · Hồ sơ nghiệm thu</div>
+          <div className="text-xs font-bold uppercase tracking-widest text-indigo-600">SW · Hồ sơ nghiệm thu</div>
           <h1 className="text-2xl font-bold">Phạm vi mặt bằng</h1>
         </div>
         <div role="group" aria-label="Loại phạm vi" className="flex shrink-0 gap-1">{[['tuong','Tường'],['tran','Light trần']].map(([m,t])=><button key={m} type="button" aria-pressed={mode===m} className={mode===m ? 'rounded-lg bg-indigo-600 px-3 py-2 text-sm font-bold text-white' : btn} onClick={()=>{setMode(m);setChosen('');setReplaceId('');setPoints([]);setEditing(false);}}>{t}</button>)}</div>

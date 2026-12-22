@@ -6,8 +6,8 @@ import { Toaster } from 'react-hot-toast';
 const inter = Inter({ subsets: ['latin', 'vietnamese'] });
 
 export const metadata = {
-  title: 'QSS PRO - Quản Lý Tiến Độ Lấy Tiền & Thanh Toán Tổ Đội',
-  description: 'Hệ thống phần mềm chuyên nghiệp cho Kỹ sư Khối lượng (QS) & Ban Quản Lý Dự Án.',
+  title: 'SW - Study and Work',
+  description: 'Tài liệu môn học, bài thuyết trình và hồ sơ QC công trình.',
 };
 
 export default function RootLayout({ children }) {

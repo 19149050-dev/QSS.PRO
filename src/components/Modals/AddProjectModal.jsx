@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { useStore } from '@/store/useStore';
+import { laNguoiCongTrinh } from '@/lib/roles';
 import { X, Building2, ChevronDown } from 'lucide-react';
 
 export default function AddProjectModal({ isOpen, onClose }) {
@@ -102,13 +103,13 @@ export default function AddProjectModal({ isOpen, onClose }) {
             </div>
             
             <div className="relative">
-              <label className="block font-semibold text-gray-700 mb-1">CHT, GS</label>
+              <label className="block font-semibold text-gray-700 mb-1">QC Ban chỉ huy / Kỹ sư công trình</label>
               <div 
                 onClick={() => setIsChtOpen(!isChtOpen)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-xl bg-white cursor-pointer flex justify-between items-center hover:border-indigo-400 transition"
               >
                 <span className="truncate text-gray-700">
-                  {formData.cht.length > 0 ? formData.cht.join(', ') : 'Chọn CHT, GS...'}
+                  {formData.cht.length > 0 ? formData.cht.join(', ') : 'Chọn người phụ trách'}
                 </span>
                 <ChevronDown className="w-4 h-4 text-gray-400" />
               </div>
@@ -117,7 +118,7 @@ export default function AddProjectModal({ isOpen, onClose }) {
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setIsChtOpen(false)}></div>
                   <div className="absolute z-20 w-full mt-1 bg-white border border-gray-200 rounded-xl shadow-xl max-h-72 overflow-y-auto p-2">
-                    {users.filter(u => u.role !== 'ADMIN').map((u) => (
+                    {[...users.filter(laNguoiCongTrinh), ...formData.cht.filter(n => !users.some(u => laNguoiCongTrinh(u) && u.name === n)).map(n => ({ id: n, name: n }))].map((u) => (
                       <label key={u.id} className="flex items-center gap-2 mb-1 cursor-pointer hover:bg-gray-50 px-2 py-1.5 rounded transition">
                         <input
                           type="checkbox"
@@ -133,7 +134,7 @@ export default function AddProjectModal({ isOpen, onClose }) {
                           }}
                           className="w-3.5 h-3.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
                         />
-                        <span className="text-xs text-gray-700">{u.name} ({u.role})</span>
+                        <span className="text-xs text-gray-700">{u.name}{u.role ? '' : ' (không có tài khoản)'}</span>
                       </label>
                     ))}
                   </div>

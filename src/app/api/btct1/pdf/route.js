@@ -46,7 +46,7 @@ export async function POST(req) {
   const origin = req.headers.get('origin');
   const site = req.headers.get('sec-fetch-site');
   if (process.platform !== 'win32' || !origins.has(origin) || new URL(req.url).origin !== origin || site !== 'same-origin') {
-    return error('Chức năng tạo PDF chỉ chạy trên QSS localhost dùng Windows.', 403);
+    return error('Chức năng tạo PDF chỉ chạy trên SW localhost dùng Windows.', 403);
   }
   if (!req.headers.get('content-type')?.startsWith('application/json')) return error('Dữ liệu PDF không hợp lệ.', 415);
   let dir, jobKind;
@@ -65,10 +65,10 @@ export async function POST(req) {
       }
       const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       kind = raw.kind;
-      if (!['cad','word'].includes(kind)) throw Error();
+      if (!['cad','word','guide'].includes(kind)) throw Error();
       data = duLieu(raw.data);
     } catch { return error('Số liệu để tạo PDF không hợp lệ.', 400); }
-    if (jobs.has(kind)) return error(kind === 'cad' ? 'Bản vẽ PDF đang được tạo ở lượt khác.' : 'Thuyết minh PDF đang được tạo ở lượt khác.', 409);
+    if (jobs.has(kind)) return error(kind === 'cad' ? 'Bản vẽ PDF đang được tạo ở lượt khác.' : kind === 'guide' ? 'Hướng dẫn PDF đang được tạo ở lượt khác.' : 'Thuyết minh PDF đang được tạo ở lượt khác.', 409);
     jobKind = kind;
     jobs.add(jobKind);
     const streaming = req.headers.get('accept') === 'application/x-ndjson';

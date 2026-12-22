@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
+import { ROLES, NHOM_MON_HOC } from '@/lib/roles';
 import { X, Edit3 } from 'lucide-react';
 
 export default function EditUserModal({ isOpen, onClose, userToEdit }) {
@@ -11,7 +12,7 @@ export default function EditUserModal({ isOpen, onClose, userToEdit }) {
     username: '',
     password: '',
     phone: '',
-    role: 'QS',
+    role: NHOM_MON_HOC,
     status: 'Active'
   });
 
@@ -22,24 +23,13 @@ export default function EditUserModal({ isOpen, onClose, userToEdit }) {
         username: userToEdit.username ? userToEdit.username.replace('@', '') : '',
         password: userToEdit.password || '',
         phone: userToEdit.phone || '',
-        role: userToEdit.role || 'QS',
+        role: userToEdit.role || NHOM_MON_HOC,
         status: userToEdit.status || 'Active'
       });
     }
   }, [userToEdit]);
 
   if (!isOpen) return null;
-
-  const roles = [
-    'ADMIN',
-    'QS',
-    'CHT',
-    'GSHT',
-    'QSA',
-    'GIÁM SÁT',
-    'KẾ TOÁN VẬT TƯ',
-    'GIÁM ĐỐC'
-  ];
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -55,7 +45,7 @@ export default function EditUserModal({ isOpen, onClose, userToEdit }) {
         <div className="p-6 bg-gradient-to-r from-amber-500 to-orange-500 text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Edit3 className="w-5 h-5" />
-            <h3 className="font-bold text-base">Cập Nhật Thông Tin Nhân Viên</h3>
+            <h3 className="font-bold text-base">Cập nhật thành viên</h3>
           </div>
           <button onClick={onClose} className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition">
             <X className="w-5 h-5" />
@@ -64,7 +54,7 @@ export default function EditUserModal({ isOpen, onClose, userToEdit }) {
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
           <div>
-            <label className="block font-semibold text-gray-700 mb-1">Tên nhân viên <span className="text-red-500">*</span></label>
+            <label className="block font-semibold text-gray-700 mb-1">Tên thành viên <span className="text-red-500">*</span></label>
             <input
               type="text"
               required
@@ -111,13 +101,13 @@ export default function EditUserModal({ isOpen, onClose, userToEdit }) {
               />
             </div>
             <div>
-              <label className="block font-semibold text-gray-700 mb-1">Chức vụ (Role)</label>
+              <label className="block font-semibold text-gray-700 mb-1">Role</label>
               <select
                 value={formData.role}
                 onChange={(e) => setFormData({ ...formData, role: e.target.value })}
                 className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none font-semibold text-gray-800"
               >
-                {roles.map((r, idx) => (
+                {ROLES.map((r, idx) => (
                   <option key={idx} value={r}>{r}</option>
                 ))}
               </select>

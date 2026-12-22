@@ -3,22 +3,18 @@
 import { Fragment, useMemo, useState, useRef, useEffect } from 'react';
 import { ClipboardList, FileClock, Layers3, Boxes, Plus, RotateCcw, Trash2, FileDown, Printer, X, SlidersHorizontal, UserCheck, FileBarChart, ChevronDown, AlertTriangle, PackageCheck, Paperclip, FileText, Loader2 } from 'lucide-react';
 import { useStore, useAllowedProjects } from '@/store/useStore';
+import { laAdmin } from '@/lib/roles';
 import * as XLSX from 'xlsx-js-style';
-import PaymentMatrix, { PaymentMatrixFilters } from '@/components/PaymentMatrix';
 import ExportEntriesModal from '@/components/Modals/ExportEntriesModal';
 import AddExportEntryModal from '@/components/Modals/AddExportEntryModal';
 import ExportReportModal from '@/components/Modals/ExportReportModal';
 import EnterPOModal from '@/components/Modals/EnterPOModal';
 import OrderMaterialModal from '@/components/Modals/OrderMaterialModal';
-import AttendanceReportModal from '@/components/Modals/AttendanceReportModal';
 import MaterialReportModal from '@/components/Modals/MaterialReportModal';
 
 const TAB_ITEMS = {
-  planned: { label: 'IPC Dự kiến', icon: FileClock, type: 'team', hint: 'Kế hoạch thanh toán thầu phụ' },
-  actual: { label: 'IPC Thực', icon: ClipboardList, type: 'ipc', hint: 'Hồ sơ thanh toán đã triển khai' },
   materials: { label: 'Nhận Vật Tư', icon: Boxes, type: 'materials', hint: 'Theo dõi vật tư theo từng công trình' },
-  export_materials: { label: 'Xuất Vật Tư', icon: Boxes, type: 'materials', hint: 'Theo dõi xuất vật tư theo từng công trình' },
-  attendance: { label: 'Điểm Danh Đội', icon: UserCheck, type: 'materials', hint: 'Theo dõi điểm danh tổ đội theo từng công trình' }
+  export_materials: { label: 'Xuất Vật Tư', icon: Boxes, type: 'materials', hint: 'Theo dõi xuất vật tư theo từng công trình' }
 };
 
 const parseNumber = (value) => {
@@ -47,15 +43,14 @@ const getDefaultDinhMuc = (name = '') => {
 
 const formatCell = (value) => (value === '' || value === null || value === undefined ? '' : value);
 
-export default function IpcMatrixPage({ mode = 'planned' }) {
-  const { currentUser, activeProject, setActiveProject, materialSheets, setMaterialSheet, openGlobalPrompt, openGlobalAlert, openGlobalConfirm, teams, addMaterialOrder } = useStore();
+export default function MaterialsPage({ mode = 'materials' }) {
+  const { currentUser, activeProject, setActiveProject, materialSheets, setMaterialSheet, openGlobalPrompt, openGlobalAlert, openGlobalConfirm, addMaterialOrder, materialsLoaded } = useStore();
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isAddExportModalOpen, setIsAddExportModalOpen] = useState(false);
   const [isExportReportModalOpen, setIsExportReportModalOpen] = useState(false);
   const [isPOModalOpen, setIsPOModalOpen] = useState(false);
   const [isOrderModalOpen, setIsOrderModalOpen] = useState(false);
   const [isDinhMucModalOpen, setIsDinhMucModalOpen] = useState(false);
-  const [isAttendanceReportModalOpen, setIsAttendanceReportModalOpen] = useState(false);
   const [isMaterialReportModalOpen, setIsMaterialReportModalOpen] = useState(false);
 
   const [dinhMucDraft, setDinhMucDraft] = useState({});
@@ -63,7 +58,6 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
   const [priceDraft, setPriceDraft] = useState({});
   const [selectedRow, setSelectedRow] = useState(null);
   const [selectedItem, setSelectedItem] = useState(null);
-  const [selectedIpcFilter, setSelectedIpcFilter] = useState('ALL');
   const [selectedPOFilter, setSelectedPOFilter] = useState('ALL');
 
   const projects = useAllowedProjects();
@@ -72,80 +66,29 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
     ? activeProject
     : projects[0]?.name || '';
 
-  const activeTab = useMemo(() => TAB_ITEMS[mode] || TAB_ITEMS.planned, [mode]);
+  const activeTab = useMemo(() => TAB_ITEMS[mode] || TAB_ITEMS.materials, [mode]);
   const Icon = activeTab.icon;
 
   // Material / Attendance Logic
   const isExport = mode === 'export_materials';
-  const isAttendance = mode === 'attendance';
-  const { paymentMatrix } = useStore.getState();
-
-  const uniqueIpcs = useMemo(() => {
-    const ipcs = new Set();
-    if (activeTab.type === 'ipc') {
-      const ipcMatrix = paymentMatrix[`${selectedProject}_ipc`] || [];
-      ipcMatrix.forEach(row => {
-        Object.values(row.items || {}).forEach(val => {
-          if (val && typeof val === 'string') {
-            val.split(' + ').forEach(part => {
-              const match = part.match(/^([^()]+)/);
-              if (match) {
-                let ipcName = match[1].trim();
-                ipcName = ipcName.replace(/(IPC|ĐỢT|DOT)[^\d]*(\d+)/gi, (m, p1, p2) => `IPC ${p2.padStart(2, '0')}`);
-                if (ipcName.replace(/\s/g, '').toUpperCase() === 'IPC05') ipcName = 'IPC 05';
-                if (ipcName.replace(/\s/g, '').toUpperCase() === 'IPC04') ipcName = 'IPC 04';
-                if (ipcName.replace(/\s/g, '').toUpperCase() === 'IPC06') ipcName = 'IPC 06';
-                ipcs.add(ipcName);
-              }
-            });
-          }
-        });
-      });
-    }
-    return Array.from(ipcs).sort();
-  }, [paymentMatrix, selectedProject, activeTab.type]);
-
-  const isAdmin = currentUser?.role === 'ADMIN' || currentUser?.role === 'GIÁM ĐỐC';
-  const isGiamSat = currentUser?.role === 'GIÁM SÁT';
-  const isAdminOrQS = isAdmin || currentUser?.role === 'QS';
+  const isAdmin = laAdmin(currentUser);
   
-  const sheetKey = isAttendance ? `attendance_${selectedProject}` : selectedProject;
+  const sheetKey = selectedProject;
   const currentSheet = materialSheets[sheetKey] || { items: [], rows: [], exportRows: [], dinhMucMap: {}, unitMap: {}, ipcMap: {} };
 
   const allMatrixBlocks = useStore().matrixBlocks || {};
   const matrixBlocks = allMatrixBlocks[selectedProject] || [];
   const exportBlocks = isExport && matrixBlocks.length > 0 ? matrixBlocks : [{ blockName: 'DEFAULT' }];
 
-  const projectTeams = useMemo(() => {
-    if (!teams) return [];
-    return teams.filter(t => {
-      let projs = [];
-      if (Array.isArray(t.projects) && t.projects.length > 0) {
-        projs = t.projects.flatMap(p => typeof p === 'string' ? p.split(',') : p).map(s => s.trim()).filter(Boolean);
-      } else {
-        const nameStr = t.projectName || t.project_name || '';
-        projs = nameStr.split(',').map(s => s.trim()).filter(Boolean);
-      }
-      return projs.includes(selectedProject);
-    });
-  }, [teams, selectedProject]);
-
   const materialItems = useMemo(() => {
     let items = currentSheet.items || [];
     if (items.length === 0) {
-      if (isAttendance && projectTeams.length > 0) {
-        items = projectTeams.map((t, idx) => ({
-          id: t.id || `team_${t.teamName || t.team_name || idx}`,
-          name: (t.teamName || t.team_name || 'ĐỘI THI CÔNG').toUpperCase()
-        }));
-      } else {
         items = Array.from({ length: 8 }, (_, i) => {
           return { id: `col_${i}`, name: '' };
         });
-      }
     }
     return items;
-  }, [currentSheet.items, isAttendance, projectTeams]);
+  }, [currentSheet.items]);
 
   const materialRows = isExport 
     ? (currentSheet.exportRows || []).filter(row => row.date && row.date.trim() !== '') 
@@ -153,7 +96,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
 
   const uniquePOs = useMemo(() => {
     const pos = new Set();
-    if (!isExport && !isAttendance) {
+    if (!isExport) {
       (currentSheet.rows || []).forEach(r => {
         materialItems.forEach(item => {
           const val = r.values?.[item.id];
@@ -167,11 +110,11 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
       });
     }
     return Array.from(pos).sort();
-  }, [currentSheet.rows, materialItems, isExport, isAttendance]);
+  }, [currentSheet.rows, materialItems, isExport]);
 
   const filteredMaterialRows = useMemo(() => {
     let rows = materialRows;
-    if (selectedPOFilter !== 'ALL' && !isExport && !isAttendance) {
+    if (selectedPOFilter !== 'ALL' && !isExport) {
       rows = rows.reduce((acc, r) => {
         let hasPO = false;
         const newValues = {};
@@ -207,7 +150,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
       }, []);
     }
     return rows;
-  }, [materialRows, selectedPOFilter, isExport, isAttendance, materialItems]);
+  }, [materialRows, selectedPOFilter, isExport, materialItems]);
 
   const sortedMaterialRows = [...filteredMaterialRows].sort((a, b) => {
     if (isExport) {
@@ -252,7 +195,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
   const receiptCountByPO = useMemo(() => {
     const map = {};
     let total = 0;
-    if (isExport || isAttendance) return { map, total };
+    if (isExport) return { map, total };
     (currentSheet.rows || []).forEach(r => {
       materialItems.forEach(item => {
         const cell = r.values?.[item.id];
@@ -264,7 +207,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
       });
     });
     return { map, total };
-  }, [currentSheet.rows, materialItems, isExport, isAttendance]);
+  }, [currentSheet.rows, materialItems, isExport]);
 
   const handleExportReceiptsPdf = async (po = 'ALL') => {
     setIsReceiptMenuOpen(false);
@@ -400,7 +343,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
 
   const handleEditIpc = (item, currentValue) => {
     openGlobalPrompt(
-      `Nhập khối lượng IPC cho ${item.name || (isAttendance ? 'tổ đội này' : 'vật tư này')}:`,
+      `Nhập khối lượng IPC cho ${item.name || 'vật tư này'}:`,
       (newVal) => {
         if (newVal !== null) {
           handleUpdateIpc(item.id, newVal);
@@ -414,7 +357,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
   };
 
   const handleEditName = (item) => {
-    openGlobalPrompt(isAttendance ? 'Nhập tên tổ đội:' : 'Nhập tên vật tư:', (newName) => {
+    openGlobalPrompt('Nhập tên vật tư:', (newName) => {
       if (newName !== null) {
         handleUpdateName(item.id, newName);
       }
@@ -487,10 +430,10 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
   };
 
   const handleEditValue = (row, item, field, currentValue) => {
-    const fieldName = field === 'order' ? (isAttendance ? 'KẾ HOẠCH' : (isExport ? 'SỐ LƯỢNG' : 'YÊU CẦU (PO)')) : (isAttendance ? 'ĐIỂM DANH' : (isExport ? 'NGÀY' : 'NHẬN'));
+    const fieldName = field === 'order' ? (isExport ? 'SỐ LƯỢNG' : 'YÊU CẦU (PO)') : (isExport ? 'NGÀY' : 'NHẬN');
     
     let poOptions = null;
-    if (field === 'received' && !isExport && !isAttendance) {
+    if (field === 'received' && !isExport) {
       const pos = new Set();
       materialRows.forEach(r => {
         const val = r.values?.[item.id];
@@ -504,13 +447,13 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
 
     const updatedBy = row.values?.[item.id]?.[`${field}UpdatedBy`];
     const updatedAt = row.values?.[item.id]?.[`${field}UpdatedAt`];
-    let msg = `Nhập ${fieldName.toLowerCase()} cho ${item.name || (isAttendance ? 'tổ đội này' : 'vật tư này')}:`;
+    let msg = `Nhập ${fieldName.toLowerCase()} cho ${item.name || 'vật tư này'}:`;
     let historyInfo = null;
     if (updatedBy && updatedAt) {
       historyInfo = `Cập nhật bởi: ${updatedBy} lúc ${updatedAt}`;
     }
 
-    const allowAttach = field === 'received' && !isExport && !isAttendance;
+    const allowAttach = field === 'received' && !isExport;
     const attachmentConfig = allowAttach
       ? {
           initial: row.values?.[item.id]?.receivedFiles || [],
@@ -520,7 +463,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
 
     // Ô vật tư đã có dữ liệu: mở ở chế độ xem, phải bấm "Chỉnh sửa" mới sửa được
     const hasData = String(currentValue ?? '').trim() !== '' || (attachmentConfig?.initial?.length > 0);
-    const viewFirst = !isExport && !isAttendance && hasData;
+    const viewFirst = !isExport && hasData;
 
     openGlobalPrompt(msg, (newVal, files) => {
       if (newVal !== null) {
@@ -635,7 +578,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
   };
 
   const resetData = () => {
-    if (currentUser?.role !== 'ADMIN' && currentUser?.role !== 'GIÁM ĐỐC' && currentUser?.username !== '@admin') {
+    if (!isAdmin) {
       openGlobalAlert('Chỉ tài khoản Quản trị mới có quyền xóa dữ liệu!', 'Lỗi phân quyền');
       return;
     }
@@ -808,7 +751,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
 
   return (
     <div className="pb-12">
-      {activeTab.type === 'materials' && (
+      {(
         <style>{`
           @media print {
             body * {
@@ -830,7 +773,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
         `}</style>
       )}
       <div className="space-y-6 p-8 w-full">
-        {(activeTab.type !== 'team' && activeTab.type !== 'ipc') && (
+        {(
           <div className="flex flex-col gap-3 sm:gap-4 sm:flex-row sm:items-center">
             <select
               value={selectedProject}
@@ -846,10 +789,14 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
           </div>
         )}
 
-        <div className={(activeTab.type === 'team' || activeTab.type === 'ipc') ? "" : "rounded-3xl border border-slate-200 bg-white p-4 shadow-sm"}>
+        <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
           {!selectedProject ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center text-sm text-slate-500">
               Chưa có công trình nào để hiển thị.
+            </div>
+          ) : !materialsLoaded ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center text-sm text-slate-500">
+              Đang tải dữ liệu vật tư. Nếu chờ lâu, kiểm tra mạng rồi tải lại trang.
             </div>
           ) : (
             <div className="mt-4 border-t border-slate-100 pt-4">
@@ -874,7 +821,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                           <FileBarChart className="h-3 w-3 sm:h-4 sm:w-4" />
                           Báo cáo
                         </button>
-                        {isAdminOrQS && (
+                        {isAdmin && (
                           <button
                             type="button"
                             onClick={handleOpenDinhMucModal}
@@ -905,17 +852,6 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                         Thêm cột
                       </button>
                     )}
-                    {isAttendance && (
-                      <button
-                        type="button"
-                        onClick={() => setIsAttendanceReportModalOpen(true)}
-                        className="inline-flex items-center gap-1 sm:gap-2 rounded-md sm:rounded-xl bg-sky-600 px-2.5 py-1 sm:px-4 sm:py-2 text-[11px] sm:text-sm font-semibold text-white hover:bg-sky-700 shadow-sm whitespace-nowrap"
-                      >
-                        <FileBarChart className="h-3 w-3 sm:h-4 sm:w-4" />
-                        Báo cáo
-                      </button>
-                    )}
-
                     {!isExport && (
                       <>
                         <button
@@ -947,7 +883,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
                           </div>
                         </div>
-                        {!isGiamSat && (
+                        {(
                           <button
                             type="button"
                             onClick={() => setIsMaterialReportModalOpen(true)}
@@ -956,7 +892,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                             BÁO CÁO
                           </button>
                         )}
-                        {isAdminOrQS && (
+                        {isAdmin && (
                           <button
                             type="button"
                             onClick={handleOpenDinhMucModal}
@@ -966,7 +902,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                             CẤU HÌNH VẬT TƯ
                           </button>
                         )}
-                        {!isAttendance && (
+                        {(
                           <div className="relative" ref={receiptMenuRef}>
                             <button
                               type="button"
@@ -1023,7 +959,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
 
                     <div className="flex-1 min-w-[20px]"></div>
 
-                    {!isGiamSat && (
+                    {(
                       <>
                         <button
                           type="button"
@@ -1080,7 +1016,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                                     onClick={!isExport ? () => handleEditName(item) : undefined}
                                     className={`w-full h-full min-w-[80px] sm:min-w-[120px] p-1 sm:p-2 text-center font-bold uppercase min-h-[32px] sm:min-h-[40px] flex items-center justify-center relative group ${colorClass.split(' ')[1]} ${!isExport ? 'cursor-pointer hover:brightness-95' : ''}`}
                                   >
-                                    {item.name || <span className="opacity-50 font-normal italic">{isAttendance ? 'Tên tổ đội' : 'Tên vật tư'}</span>}
+                                    {item.name || <span className="opacity-50 font-normal italic">{'Tên vật tư'}</span>}
                                     {!isExport && (
                                       <button
                                         type="button"
@@ -1103,13 +1039,13 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                             {materialItems.map((item) => (
                               <Fragment key={`${item.id}-pair`}>
                                 {!isExport || exportBlocks.length <= 1 ? (
-                                  <th className="border border-slate-800 bg-white px-1 sm:px-2 py-1 font-medium text-slate-900 min-w-[50px] sm:min-w-[80px] leading-tight sm:leading-normal">{isAttendance ? 'KẾ HOẠCH' : (isExport ? 'SỐ LƯỢNG' : 'YÊU CẦU')}</th>
+                                  <th className="border border-slate-800 bg-white px-1 sm:px-2 py-1 font-medium text-slate-900 min-w-[50px] sm:min-w-[80px] leading-tight sm:leading-normal">{(isExport ? 'SỐ LƯỢNG' : 'YÊU CẦU')}</th>
                                 ) : (
                                   exportBlocks.map((block, idx) => (
                                     <th key={idx} className="border border-slate-800 bg-white px-1 sm:px-2 py-1 font-medium text-slate-900 min-w-[50px] sm:min-w-[80px] leading-tight sm:leading-normal">{block.blockName}</th>
                                   ))
                                 )}
-                                <th className="border border-slate-800 bg-white px-1 sm:px-2 py-1 font-medium text-slate-900 min-w-[50px] sm:min-w-[80px] leading-tight sm:leading-normal">{isAttendance ? 'ĐIỂM DANH' : (isExport ? 'NGÀY' : 'NHẬN')}</th>
+                                <th className="border border-slate-800 bg-white px-1 sm:px-2 py-1 font-medium text-slate-900 min-w-[50px] sm:min-w-[80px] leading-tight sm:leading-normal">{(isExport ? 'NGÀY' : 'NHẬN')}</th>
                               </Fragment>
                             ))}
                           </tr>
@@ -1130,7 +1066,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                                   {materialItems.map((item) => {
                                     const orderVal = row.values?.[item.id]?.order ?? '';
                                     const receivedVal = row.values?.[item.id]?.received ?? '';
-                                    const receivedFiles = (!isAttendance && row.values?.[item.id]?.receivedFiles) || [];
+                                    const receivedFiles = (row.values?.[item.id]?.receivedFiles) || [];
                                     const hasOrder = orderVal.toString().trim() !== '';
                                     const hasReceived = receivedVal.toString().trim() !== '';
 
@@ -1392,47 +1328,7 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
                     </div>
                   </div>
                 </div>
-              ) : (
-                <div className="flex flex-col gap-0 w-full">
-                  <PaymentMatrix 
-                    projectName={selectedProject} 
-                    type={activeTab.type === 'team' ? 'ipc_select' : 'ipc'} 
-                    selectedIpcFilter={selectedIpcFilter}
-                    headerContent={
-                      <div className="flex items-center gap-4">
-                        <select
-                          value={selectedProject}
-                          onChange={(e) => setActiveProject(e.target.value)}
-                          className="min-w-[140px] rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-xs font-bold text-gray-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        >
-                          {projects.map((project) => (
-                            <option key={project.id} value={project.name}>
-                              {project.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    }
-                    filterContent={
-                      <div className="flex items-center gap-2">
-                        {activeTab.type === 'ipc' && (
-                          <select 
-                            value={selectedIpcFilter}
-                            onChange={(e) => setSelectedIpcFilter(e.target.value)}
-                            className="px-4 py-2 bg-indigo-50 border border-indigo-200 text-indigo-700 rounded-2xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm min-w-[120px] cursor-pointer"
-                          >
-                            <option value="ALL">Tất cả IPC</option>
-                            {uniqueIpcs.map(ipc => (
-                              <option key={ipc} value={ipc}>{ipc}</option>
-                            ))}
-                          </select>
-                        )}
-                        <PaymentMatrixFilters projectName={selectedProject} />
-                      </div>
-                    }
-                  />
-                </div>
-              )}
+              ) : null}
             </div>
           )}
         </div>
@@ -1615,13 +1511,6 @@ export default function IpcMatrixPage({ mode = 'planned' }) {
         }}
       />
       
-      <AttendanceReportModal
-        isOpen={isAttendanceReportModalOpen}
-        onClose={() => setIsAttendanceReportModalOpen(false)}
-        rows={materialRows}
-        materialItems={materialItems}
-      />
-
       <MaterialReportModal
         isOpen={isMaterialReportModalOpen}
         onClose={() => setIsMaterialReportModalOpen(false)}

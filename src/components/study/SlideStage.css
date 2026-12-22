@@ -1,0 +1,24 @@
+.sp-khung { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; }
+.sp-ty-le { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; }
+.sp-lop { position: absolute; inset: 0; transition: background-color .8s; }
+.sp-morph { transition: left .9s cubic-bezier(.65, 0, .2, 1), top .9s cubic-bezier(.65, 0, .2, 1), width .9s cubic-bezier(.65, 0, .2, 1), height .9s cubic-bezier(.65, 0, .2, 1), background-color .9s; }
+
+.sp-vao { animation: .65s cubic-bezier(.2, .7, .2, 1) both; }
+.sp-vao-mo { animation-name: sp-mo; }
+.sp-vao-bay { animation-name: sp-bay; }
+.sp-vao-phong { animation-name: sp-phong; }
+.sp-vao-quet { animation-name: sp-quet; }
+.sp-chuyen-mo, .sp-chuyen-morph { animation: sp-mo .5s both; }
+.sp-chuyen-day { animation: sp-day .6s cubic-bezier(.65, 0, .2, 1) both; }
+.sp-chuyen-quet { animation: sp-quet .7s cubic-bezier(.65, 0, .2, 1) both; }
+
+@keyframes sp-mo { from { opacity: 0; } }
+@keyframes sp-bay { from { opacity: 0; transform: translateY(72px); } }
+@keyframes sp-phong { from { opacity: 0; transform: scale(.3); } }
+@keyframes sp-quet { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes sp-day { from { transform: translateX(100%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-vao, .sp-lop { animation: none; }
+  .sp-morph, .sp-lop { transition: none; }
+}

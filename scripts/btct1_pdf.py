@@ -105,6 +105,14 @@ if __name__ == '__main__':
         sys.exit(0)
     data = (folder / 'input.json').read_text(encoding='utf-8')
     progress(15, 'compute')
+    if kind == 'guide':
+        from btct1_guide import render
+        render(folder, json.loads(data), progress)
+        progress(95, 'verify')
+        with (folder / 'result.pdf').open('rb') as result:
+            if result.read(5) != b'%PDF-':
+                raise ValueError('No PDF was produced')
+        sys.exit(0)
     figures = json.loads(main.hinh(data))
     progress(35, 'figures')
     if kind == 'cad':

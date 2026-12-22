@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
 import { useStore } from '@/store/useStore';
+import { laAdmin } from '@/lib/roles';
 import { ShieldCheck, CheckCircle2, XCircle, Clock, FileText, ShoppingCart, Printer, Edit3, Trash2 } from 'lucide-react';
 import ConfirmModal from '@/components/Modals/ConfirmModal';
 import OrderMaterialModal from '@/components/Modals/OrderMaterialModal';
 
 export default function ApprovalView() {
   const { materialOrders, updateMaterialOrderStatus, updateMaterialOrder, deleteMaterialOrder, setOrderAsPlaced, currentUser, users, materialSheets, projects, openGlobalAlert, openGlobalConfirm } = useStore();
-  const isAdmin = currentUser?.role === 'ADMIN' || currentUser?.role === 'GIÁM ĐỐC';
-  const isAdminOrQS = isAdmin || currentUser?.role === 'QS';
-  const isAdminOrKeToan = isAdmin || currentUser?.role === 'KẾ TOÁN' || currentUser?.role === 'KẾ TOÁN VẬT TƯ';
+  const isAdmin = laAdmin(currentUser);
 
   const orders = materialOrders || [];
   const [activeTab, setActiveTab] = useState('pending'); // pending, approved, ordered, rejected
@@ -308,7 +307,7 @@ export default function ApprovalView() {
                 )}
               </div>
 
-              {isAdminOrQS && order.status === 'pending' && (
+              {isAdmin && order.status === 'pending' && (
                 <div className="p-4 bg-white flex gap-3 border-t border-slate-100">
                   <button
                     onClick={() => handleReject(order.id)}
@@ -335,7 +334,7 @@ export default function ApprovalView() {
               
               {order.status !== 'pending' && (
                 <div className="p-4 border-t border-slate-100 bg-slate-50 flex gap-3 flex-wrap">
-                  {isAdminOrKeToan && order.status === 'approved' && (
+                  {isAdmin && order.status === 'approved' && (
                     <button
                       onClick={() => handlePlaceOrder(order.id)}
                       className="flex-1 py-2 bg-indigo-600 text-white rounded-xl font-bold text-sm hover:bg-indigo-700 shadow-sm transition flex items-center justify-center gap-2"

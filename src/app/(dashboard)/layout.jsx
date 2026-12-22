@@ -28,7 +28,7 @@ export default function DashboardLayout({ children }) {
     }, 150);
 
     return () => clearTimeout(timer);
-  }, [router]);
+  }, [router, currentUser]);
 
   if (!mounted || !currentUser) return null;
 
@@ -54,9 +54,9 @@ export default function DashboardLayout({ children }) {
         <div className="md:hidden flex items-center justify-between p-4 bg-[#0a0a0a] text-white border-b border-zinc-800 no-print print:hidden">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-black font-black text-sm">
-              Q
+              S
             </div>
-            <h1 className="font-black text-sm tracking-wider">QSS PRO</h1>
+            <h1 className="font-black text-sm tracking-wider">SW</h1>
           </div>
           <button onClick={() => setIsMobileMenuOpen(true)} className="p-1 rounded-md bg-zinc-800 hover:bg-zinc-700">
             <Menu className="w-5 h-5" />

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, FileText, Loader2, PencilRuler, RotateCcw } from 'lucide-react';
 import { useStore } from '@/store/useStore';
+import { laAdmin } from '@/lib/roles';
 import { KIEU_RAI, MAT_BANG, goi, svgRaPng, taiXuong } from '@/components/btct1/engine';
 
 const KHOA = 'btct1-nhap';
@@ -202,7 +203,7 @@ function XemHinh({ hinh, i, setI, nhom }) {
 
 const TRANG_THAI_PDF = {
   ready: 'Chuẩn bị số liệu', compute: 'Tính theo đề đang chọn', figures: 'Đã dựng các hình',
-  layout: 'Đã dàn tờ A1', plot: 'AutoCAD đang in PDF', illustrations: 'Đang dựng hình minh họa',
+  guide: 'Đang soạn hướng dẫn', layout: 'Đã dàn tờ A1', plot: 'AutoCAD đang in PDF', illustrations: 'Đang dựng hình minh họa',
   word: 'Word đang khởi động', opening: 'Word đang mở thuyết minh', contents: 'Word đang cập nhật mục lục',
   save: 'Word đang xuất từng nhóm trang', merge: 'Đang ghép các trang PDF', verify: 'Đang kiểm tra tệp', done: 'PDF đã sẵn sàng',
 };
@@ -242,7 +243,7 @@ function XemPdf({ kind, data, ten, khoa }) {
     ctrl.current?.abort();
     if (fileUrl.current) URL.revokeObjectURL(fileUrl.current);
   }, []);
-  const file = kind === 'cad' ? 'Bản vẽ' : 'Thuyết minh';
+  const file = kind === 'cad' ? 'Bản vẽ' : kind === 'guide' ? 'Hướng dẫn' : 'Thuyết minh';
   const tao = async () => {
     if (ctrl.current) return;
     const req = new AbortController();
@@ -273,8 +274,8 @@ function XemPdf({ kind, data, ten, khoa }) {
     <section className="space-y-4 p-4 md:p-6" aria-label={file + ' PDF'}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-zinc-900">PDF {file.toLowerCase()}</h2>
-          <p className="mt-1 text-sm text-zinc-600">{kind === 'cad' ? 'Tờ A1 ngang, đúng layout BTCT1-A1 và thông tin khung tên đang điền.' : 'Thuyết minh theo đề đang chọn, có công thức, bảng tính và hình vẽ.'}</p>
+          <h2 className="text-lg font-bold text-zinc-900">{kind === 'guide' ? 'Hướng dẫn hiểu đồ án BTCT1' : 'PDF ' + file.toLowerCase()}</h2>
+          <p className="mt-1 text-sm text-zinc-600">{kind === 'cad' ? 'Tờ A1 ngang, đúng layout BTCT1-A1 và thông tin khung tên đang điền.' : kind === 'guide' ? 'Giải thích nguồn gốc số liệu, công thức thay số, lý do chọn thép và cách đọc bản vẽ. PDF A4 theo đề đang chọn.' : 'Thuyết minh theo đề đang chọn, có công thức, bảng tính và hình vẽ.'}</p>
         </div>
         {url ? (
           <a download={file + ' ' + ten + '.pdf'} href={url} className="rounded-xl bg-black px-4 py-2 text-sm font-bold text-white">Tải PDF</a>
@@ -606,7 +607,7 @@ function BoTinhBtct1() {
           {!tuyChinh && kq && (
             <div id="btct1-khu-ket-qua" className={`bg-white border border-zinc-200 rounded-2xl transition-opacity ${dangTinh ? 'opacity-50' : ''}`}>
               <div role="tablist" className="flex flex-wrap gap-1 px-4 pt-3 border-b border-zinc-200">
-                {[['kq', 'Kết quả'], ['hinh', 'Hình vẽ'], ['bao-dam-chinh', 'Biểu đồ bao dầm chính'], ['mat-cat-san', 'Mặt cắt thép sàn'], ['pdf-cad', 'PDF bản vẽ'], ['pdf-word', 'PDF thuyết minh'], ['xuat', 'Xuất hồ sơ']].map(([k, t]) => (
+                {[['kq', 'Kết quả'], ['hinh', 'Hình vẽ'], ['bao-dam-chinh', 'Biểu đồ bao dầm chính'], ['mat-cat-san', 'Mặt cắt thép sàn'], ['pdf-cad', 'PDF bản vẽ'], ['pdf-word', 'PDF thuyết minh'], ['xuat', 'Xuất hồ sơ'], ['pdf-guide', 'Hướng dẫn']].map(([k, t]) => (
                   <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => { if (tab !== k) { setIHinh(0); setTab(k); } }} className={`px-4 py-2 text-sm font-bold border-b-2 -mb-px ${tab === k ? 'border-black text-black' : 'border-transparent text-zinc-500 hover:text-zinc-800'}`}>{t}</button>
                 ))}
               </div>
@@ -641,8 +642,8 @@ function BoTinhBtct1() {
                   {xuat && <div role="status" className="mt-4"><Cho>{xuat}</Cho></div>}
                 </section>
               )}
-              {['cad', 'word'].map((kind) => {
-                const { d, ten } = hoSo(kind === 'cad');
+              {['cad', 'word', 'guide'].map((kind) => {
+                const { d, ten } = hoSo(kind === 'cad'); if (kind === 'guide' && !d.stt) d.stt = String(f.ban_de ?? '').trim();
                 return (
                   <div key={kind} hidden={tab !== 'pdf-' + kind}>
                     <XemPdf key={JSON.stringify(d)} kind={kind} data={d} ten={ten} khoa={khoa} />
@@ -659,7 +660,7 @@ function BoTinhBtct1() {
 
 export default function Btct1View() {
   const currentUser = useStore((s) => s.currentUser);
-  if (currentUser?.role !== 'ADMIN') {
+  if (!laAdmin(currentUser)) {
     return <div className="flex items-center justify-center h-full text-zinc-500">Bạn không có quyền truy cập trang này.</div>;
   }
   return <BoTinhBtct1 />;

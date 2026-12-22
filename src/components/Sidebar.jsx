@@ -2,38 +2,13 @@
 
 import React, { useState } from 'react';
 import { useStore } from '@/store/useStore';
-import { 
-  PackageCheck,
-  ClipboardCheck,
-  Folder,
-  ChevronDown,
-  Building2, 
-  Users, 
-  FileSpreadsheet, 
-  Package, 
-  Receipt, 
-  CreditCard, 
-  DollarSign, 
-  History, 
-  PlusCircle, 
-  ShieldCheck, 
-  Trash2, 
-  Lock, 
-  Bell, 
-  PenTool, 
-  LogOut,
-  FolderGit2,
-  ClipboardList,
-  UserCheck,
-  CheckSquare,
-  X,
-  Wrench,
-  Calculator
-} from 'lucide-react';
+import { duocXem } from '@/lib/roles';
+import { FileQuestion, Package, ShieldCheck, PackageCheck, ClipboardCheck, Folder, ChevronDown, Building2, Users, Trash2, PenTool, LogOut, X, Calculator, BookOpen, FlaskConical, Landmark, Presentation } from 'lucide-react';
 
 export default function Sidebar({ onCloseMobile }) {
   const { activeTab, setActiveTab, currentUser, logoutUser, materialOrders } = useStore();
 
+  const choDuyet = (materialOrders || []).filter((o) => o.status === 'pending').length;
   const [openGroups, setOpenGroups] = useState({});
 
   const handleLogout = () => {
@@ -47,43 +22,29 @@ export default function Sidebar({ onCloseMobile }) {
     if (onCloseMobile) onCloseMobile();
   };
 
-  const pendingApprovalsCount = (materialOrders || []).filter(o => o.status === 'pending').length;
-
-  const mainNavItems = [
-
-    { label: 'Tổ Đội', id: 'teams', icon: Users },
-    { label: 'IPC Dự Kiến', id: 'ipc-du-kien', icon: FileSpreadsheet },
-    { label: 'IPC Thực', id: 'ipc-thuc', icon: ClipboardList, requiresPermission: 'allowViewIpcThuc' },
-    { label: 'Phê duyệt', id: 'approval', icon: ShieldCheck, badge: pendingApprovalsCount > 0 ? pendingApprovalsCount.toString() : null },
-    { label: 'Nhận Vật Tư', id: 'ipc-vat-tu', icon: Package },
-    { label: 'Xuất Vật Tư', id: 'export-materials', icon: Package },
-    { label: 'Điểm danh đội', id: 'team-attendance', icon: UserCheck },
-    { label: 'Hồ sơ QC Vật liệu', id: 'qc-material', icon: PackageCheck, requiresPermission: 'allowViewQc' },
-    { label: 'Hồ sơ QC Chất lượng', id: 'qc-quality', icon: ClipboardCheck, requiresPermission: 'allowViewQc' },
-    { label: 'Ghi chú', id: 'project-notes', icon: PenTool },
-    { label: 'Kho thiết bị', id: 'equipment-store', icon: Wrench },
-    { label: 'Shop', id: 'shop', icon: FolderGit2 },
-  ];
-
-  const isAdmin = currentUser?.role === 'ADMIN' || currentUser?.role === 'GIÁM ĐỐC';
-
-
-  const systemNavItems = [
-    { label: 'QL Công trình', id: 'projects', icon: Building2 },
-    ...(isAdmin ? [{ label: 'QL Nhân viên', id: 'users', icon: Users }] : []),
-    { label: 'QL Tổ đội', id: 'manage-teams', icon: Users },
-    { label: 'Thùng rác', id: 'trash', icon: Trash2 },
-
-    ...(isAdmin ? [{ label: 'Check list', id: 'checklist', icon: CheckSquare }] : []),
-
-  ];
-
+  // Chỉ hiện mục mà role được mở, xem src/lib/roles.js.
   const navGroups = [
-    { id: 'qtpk', label: 'QTPK', items: mainNavItems.filter(item => !item.requiresPermission || isAdmin || currentUser?.[item.requiresPermission]) },
-    { id: 'system', label: 'Hệ thống', items: systemNavItems },
-    ...(currentUser?.role === 'ADMIN' ? [{ id: 'freelencer', label: 'FREELENCER', items: [{ label: 'BTCT1', id: 'btct1', icon: Calculator }] }] : []),
-    { id: 'study', label: 'STUDY', items: [] },
-  ];
+    { id: 'qtpk', label: 'QTPK', items: [
+      { label: 'Hồ sơ QC Vật liệu', id: 'qc-material', icon: PackageCheck },
+      { label: 'Hồ sơ QC Chất lượng', id: 'qc-quality', icon: ClipboardCheck },
+      { label: 'Nhận Vật Tư', id: 'ipc-vat-tu', icon: Package },
+      { label: 'Xuất Vật Tư', id: 'export-materials', icon: Package },
+      { label: 'Duyệt Vật Tư', id: 'approval', icon: ShieldCheck, badge: choDuyet || null },
+    ] },
+    { id: 'system', label: 'HỆ THỐNG', items: [
+      { label: 'QL Công trình', id: 'projects', icon: Building2 },
+      { label: 'QL Thành viên', id: 'users', icon: Users },
+      { label: 'Thùng rác', id: 'trash', icon: Trash2 },
+    ] },
+    { id: 'freelencer', label: 'FREELENCER', items: [{ label: 'BTCT1', id: 'btct1', icon: Calculator }] },
+    { id: 'study', label: 'STUDY', items: [
+      { label: 'Triết', id: 'study-triet', icon: BookOpen, section: 'HK1' },
+      { label: 'PPNC', id: 'study-ppnc', icon: FlaskConical },
+      { label: 'QLTCDNXD', id: 'study-qltcdnxd', icon: Landmark },
+      { label: 'PPT', id: 'study-ppt', icon: Presentation, section: 'Công cụ' },
+    ] },
+    { id: 'exam', label: 'EXAM', items: [{ label: 'Đề thi', id: 'exam', icon: FileQuestion }] },
+  ].map((g) => ({ ...g, items: g.items.filter((item) => duocXem(currentUser, item.id)) })).filter((g) => g.items.length);
 
   const isActive = (id) => activeTab === id;
 
@@ -94,14 +55,13 @@ export default function Sidebar({ onCloseMobile }) {
         <div className="p-5 flex items-center justify-between border-b border-zinc-900 bg-[#0a0a0a]">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center text-black font-black text-xl shadow-md shadow-white/10">
-              Q
+              S
             </div>
             <div>
               <h1 className="font-black text-lg tracking-wider text-white flex items-center gap-1">
-                QSS
-                <span className="text-zinc-500">PRO</span>
+                SW
               </h1>
-              <p className="text-[10px] text-zinc-500 font-bold tracking-widest mt-0.5 uppercase">MANAGEMENT SYSTEM</p>
+              <p className="text-[10px] text-zinc-500 font-bold tracking-widest mt-0.5 uppercase">STUDY AND WORK</p>
             </div>
           </div>
           {onCloseMobile && (
@@ -122,7 +82,7 @@ export default function Sidebar({ onCloseMobile }) {
                 {currentUser?.name ? currentUser.name.charAt(0).toUpperCase() : 'A'}
               </div>
               <div>
-                <p className="font-bold text-white leading-tight">{currentUser?.name || 'Quản trị hệ thống'}</p>
+                <p className="font-bold text-white leading-tight">{currentUser?.name || 'NGUYỄN CHÍ BẢO'}</p>
                 <span className="inline-block text-[9px] bg-black border border-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded font-black tracking-widest uppercase mt-1">
                   {currentUser?.role || 'ADMIN'}
                 </span>
@@ -143,26 +103,27 @@ export default function Sidebar({ onCloseMobile }) {
           </button>
         </div>
 
-        <nav aria-label="Menu QSS" className="space-y-2 px-3 pb-4">
+        <nav aria-label="Menu SW" className="space-y-2 px-3 pb-4">
           {navGroups.map(group => {
-            const open = openGroups[group.id] === true;
+            const open = openGroups[group.id] ?? navGroups.length === 1;
             const activeGroup = group.items.some(item => isActive(item.id));
             const contentId = `qss-nav-${group.id}`;
             return (
               <div key={group.id}>
                 <button type="button" aria-expanded={open} aria-controls={contentId}
-                  onClick={() => setOpenGroups(prev => ({ ...prev, [group.id]: !prev[group.id] }))}
+                  onClick={() => setOpenGroups(prev => ({ ...prev, [group.id]: !open }))}
                   className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-sm font-bold transition-colors ${open || activeGroup ? 'bg-zinc-800 text-white' : 'text-zinc-300 hover:bg-zinc-900 hover:text-white'}`}>
                   <span className="flex items-center gap-3"><Folder className="w-4 h-4 shrink-0" aria-hidden="true" />{group.label}</span>
                   <ChevronDown aria-hidden="true" className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
                 </button>
                 <div id={contentId} hidden={!open} className="ml-3 mt-1 space-y-1 border-l border-zinc-800 pl-2">
-                  {group.items.length === 0 && <p className="px-3 py-2 text-xs text-zinc-400">Chưa có mục nào.</p>}
                   {group.items.map(item => {
                     const Icon = item.icon;
                     const active = isActive(item.id);
                     return (
-                      <button key={item.id} type="button" onClick={() => handleTabClick(item.id)}
+                      <React.Fragment key={item.id}>
+                      {item.section && <p className="px-3 pt-2 pb-1 text-xs font-bold text-zinc-400">{item.section}</p>}
+                      <button type="button" onClick={() => handleTabClick(item.id)}
                         aria-current={active ? 'page' : undefined}
                         className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors ${active ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:bg-zinc-900/80 hover:text-white'}`}>
                         <span className="flex items-center gap-3 text-left">
@@ -171,6 +132,7 @@ export default function Sidebar({ onCloseMobile }) {
                         </span>
                         {item.badge && <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-rose-500 text-white">{item.badge}</span>}
                       </button>
+                      </React.Fragment>
                     );
                   })}
                 </div>
@@ -182,7 +144,7 @@ export default function Sidebar({ onCloseMobile }) {
 
       {/* Footer Info */}
       <div className="p-4 border-t border-zinc-900 bg-[#0a0a0a] text-[10px] text-zinc-600 text-center uppercase tracking-widest font-bold relative z-10">
-        QSS PRO Engine v1.0.4 &copy; 2026
+        SW &copy; 2026
       </div>
     </aside>
   );

@@ -1,5 +1,5 @@
 {
-  "name": "qss-pro",
+  "name": "sw",
   "version": "1.0.0",
   "private": true,
   "scripts": {
@@ -14,10 +14,13 @@
     "clsx": "^2.1.1",
     "exceljs": "^4.4.0",
     "jsqr": "^1.4.0",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.446.0",
     "next": "14.2.13",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.10.38",
+    "pptxgenjs": "^3.12.0",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-hot-toast": "^2.6.0",

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Building2, Eye, EyeOff, LockKeyhole, ShieldCheck, Sparkles, UserRound, Zap } from 'lucide-react';
 import { useStore } from '@/store/useStore';
+import { roleHopLe } from '@/lib/roles';
 import { useRouter } from 'next/navigation';
 
 export default function LoginPage() {
@@ -45,7 +46,7 @@ export default function LoginPage() {
       if (!user && (inputUsername === 'admin' || inputUsername === '@admin')) {
         user = {
           id: 'u-1',
-          name: 'Quản trị hệ thống',
+          name: 'NGUYỄN CHÍ BẢO',
           username: '@admin',
           role: 'ADMIN',
           status: 'Active',
@@ -56,6 +57,14 @@ export default function LoginPage() {
       if (user) {
         const expectedPassword = user.password || (user.username === '@admin' || user.username === 'admin' ? '0000' : '1234');
         if (inputPassword === expectedPassword) {
+          if (user.status === 'Locked') {
+            setError('Tài khoản đang bị khóa.');
+            return;
+          }
+          if (!roleHopLe(user)) {
+            setError('Tài khoản chưa có role trong SW. Liên hệ quản trị.');
+            return;
+          }
           try {
             document.cookie = 'isAuthenticated=1; path=/; max-age=86400; samesite=lax';
           } catch (e) {
@@ -95,10 +104,10 @@ export default function LoginPage() {
           </div>
           
           <h1 className="text-5xl md:text-6xl font-bold tracking-tight text-white mb-2">
-            QSS <span className="text-yellow-500">Pro</span>
+            S<span className="text-yellow-500">W</span>
           </h1>
           <p className="text-[10px] md:text-[11px] font-bold text-zinc-400 tracking-[0.3em] uppercase mb-8 ml-1">
-            Hệ thống quản lý nội bộ
+            Study and Work
           </p>
           
           <div className="w-16 h-px bg-gradient-to-r from-yellow-500/50 to-transparent mb-8 md:mx-0 mx-auto" />
@@ -189,8 +198,7 @@ export default function LoginPage() {
 
             {/* Footer Text */}
             <div className="mt-8 text-center md:text-right">
-              <p className="text-[9px] font-bold text-zinc-600 tracking-widest uppercase mb-1">ISO 27001:2022 CERTIFIED SECURITY</p>
-              <p className="text-[9px] font-medium text-zinc-700">© 2026 QSS PRO Enterprise. All rights reserved.</p>
+              <p className="text-[9px] font-medium text-zinc-700">© 2026 SW</p>
             </div>
           </div>
         </div>

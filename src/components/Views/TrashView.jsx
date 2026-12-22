@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import Navbar from '@/components/Navbar';
 import { Trash2, RotateCcw, AlertCircle, Trash, Clock, User, Building } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 
@@ -31,8 +30,6 @@ export default function TrashPage() {
 
   return (
     <div className="pb-12">
-      <Navbar />
-
       <div className="p-8 space-y-6 w-full max-w-5xl mx-auto">
         <div className="flex items-center gap-3 mb-6">
           <div className="w-12 h-12 rounded-xl bg-red-50 text-red-600 flex items-center justify-center">

@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { useStore } from '@/store/useStore';
+import { ROLES, NHOM_MON_HOC } from '@/lib/roles';
 import { X, UserPlus, Shield } from 'lucide-react';
 
 export default function AddUserModal({ isOpen, onClose }) {
@@ -11,21 +12,11 @@ export default function AddUserModal({ isOpen, onClose }) {
     username: '',
     password: '',
     phone: '',
-    role: 'QS',
+    role: NHOM_MON_HOC,
     status: 'Active'
   });
 
   if (!isOpen) return null;
-
-  const roles = [
-    'QS',
-    'CHT',
-    'GSHT',
-    'QSA',
-    'GIÁM SÁT',
-    'KẾ TOÁN VẬT TƯ',
-    'GIÁM ĐỐC'
-  ];
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -41,7 +32,7 @@ export default function AddUserModal({ isOpen, onClose }) {
         <div className="p-6 bg-gradient-to-r from-indigo-600 to-purple-600 text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <UserPlus className="w-5 h-5" />
-            <h3 className="font-bold text-base">Thêm Nhân Viên Mới</h3>
+            <h3 className="font-bold text-base">Thêm thành viên</h3>
           </div>
           <button onClick={onClose} className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition">
             <X className="w-5 h-5" />
@@ -50,7 +41,7 @@ export default function AddUserModal({ isOpen, onClose }) {
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
           <div>
-            <label className="block font-semibold text-gray-700 mb-1">Tên nhân viên <span className="text-red-500">*</span></label>
+            <label className="block font-semibold text-gray-700 mb-1">Tên thành viên <span className="text-red-500">*</span></label>
             <input
               type="text"
               required
@@ -98,13 +89,13 @@ export default function AddUserModal({ isOpen, onClose }) {
               />
             </div>
             <div>
-              <label className="block font-semibold text-gray-700 mb-1">Chức vụ (Role)</label>
+              <label className="block font-semibold text-gray-700 mb-1">Role</label>
               <select
                 value={formData.role}
                 onChange={(e) => setFormData({ ...formData, role: e.target.value })}
                 className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none font-semibold text-gray-800"
               >
-                {roles.map((r, idx) => (
+                {ROLES.map((r, idx) => (
                   <option key={idx} value={r}>{r}</option>
                 ))}
               </select>
@@ -136,7 +127,7 @@ export default function AddUserModal({ isOpen, onClose }) {
               type="submit"
               className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold shadow-md shadow-indigo-500/20"
             >
-              Tạo Nhân Viên
+              Tạo thành viên
             </button>
           </div>
         </form>
