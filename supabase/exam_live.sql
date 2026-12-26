@@ -28,6 +28,22 @@ create table if not exists public.exam_live_answers (
   primary key (player_id, cur)
 );
 
+-- Lịch sử: mỗi lượt thi một dòng, chép lại khi thi xong nên reset bài không mất. Xóa đề thì lịch sử của đề cũng mất.
+alter table public.exam_live add column if not exists run uuid not null default gen_random_uuid();
+alter table public.exam_live add column if not exists keep boolean not null default true; -- false: người quản lý đã xóa lượt này khỏi lịch sử, đừng chép lại
+create table if not exists public.exam_live_runs (
+  id uuid primary key,                  -- trùng exam_live.run
+  exam_code text not null references public.exams(code) on delete cascade,
+  title text not null,
+  count int not null,                   -- số câu của đề
+  asked int not null,                   -- số câu đã hỏi
+  ended_at timestamptz not null default now(),
+  board jsonb not null                  -- xếp hạng, kèm câu trả lời của từng đội
+);
+create index if not exists exam_live_runs_code on public.exam_live_runs(exam_code, ended_at desc);
+
+alter table public.exam_live_runs enable row level security;
+revoke all on public.exam_live_runs from public, anon, authenticated;
 alter table public.exam_live enable row level security;
 alter table public.exam_live_players enable row level security;
 alter table public.exam_live_answers enable row level security;
@@ -48,6 +64,20 @@ language sql stable set search_path = public as $$
     from exam_live l join exam_live_players p on p.exam_code = l.exam_code
     left join exam_live_answers a on a.player_id = p.id and (a.cur < l.cur or exam_live_phase(l) <> 'cau')
     where l.exam_code = p_code group by p.id, p.name, p.joined_at) t;
+$$;
+
+-- Chép lượt đang có vào lịch sử. Còn ở phòng chờ hoặc không có đội nào thì bỏ qua; gọi lại thì cập nhật đúng lượt đó.
+create or replace function public.exam_live_save(p_code text) returns void
+language sql set search_path = public as $$
+  insert into exam_live_runs(id, exam_code, title, count, asked, board)
+  select l.run, l.exam_code, e.title, jsonb_array_length(e.questions), l.cur + 1, x.board
+  from exam_live l join exams e on e.code = l.exam_code
+  cross join lateral (select jsonb_agg(to_jsonb(b) || jsonb_build_object('answers', coalesce((
+      select jsonb_agg(jsonb_build_object('cur', a.cur, 'choice', a.choice, 'ms', a.ms, 'points', a.points) order by a.cur)
+      from exam_live_answers a where a.player_id = b.id), '[]'::jsonb)) order by b.hang, b.ms, b.joined_at) as board
+    from exam_live_board(l.exam_code) b) x
+  where l.exam_code = p_code and l.cur >= 0 and l.keep and x.board is not null
+  on conflict (id) do update set board = excluded.board, asked = excluded.asked;
 $$;
 
 -- ===== Người thi =====
@@ -134,7 +164,7 @@ language plpgsql security definer set search_path = public as $$
 begin
   perform exam_check(p_user, p_pass);
   return (select jsonb_build_object(
-      'now', now(), 'title', e.title, 'phase', exam_live_phase(l), 'cur', l.cur, 'count', jsonb_array_length(e.questions),
+      'now', now(), 'saves', true, 'title', e.title, 'phase', exam_live_phase(l), 'cur', l.cur, 'count', jsonb_array_length(e.questions),
       'seconds', l.seconds, 'q_start', l.q_start, 'q_end', l.q_end, 'question', e.questions->l.cur,
       'answered', coalesce((select jsonb_agg(a.player_id) from exam_live_answers a join exam_live_players p on p.id = a.player_id
                             where p.exam_code = l.exam_code and a.cur = l.cur), '[]'::jsonb),
@@ -153,7 +183,11 @@ begin
   perform exam_check(p_user, p_pass);
   select jsonb_array_length(questions) into n from exams where code = p_code;
   if n is null then raise exception 'Không tìm thấy đề này'; end if;
-  if p_act = 'reset' then delete from exam_live where exam_code = p_code; end if;
+  if p_act = 'reset' then
+    update exam_live set finished = true, q_end = least(q_end, now()) where exam_code = p_code; -- bỏ dở thì tính cả câu đang mở
+    perform exam_live_save(p_code);
+    delete from exam_live where exam_code = p_code;
+  end if;
   if p_act in ('open', 'reset') then insert into exam_live(exam_code) values (p_code) on conflict do nothing; end if;
   select * into l from exam_live where exam_code = p_code for update;
   if found and not l.finished and l.cur = p_from then
@@ -164,8 +198,26 @@ begin
     elsif p_act = 'stop' and exam_live_phase(l) = 'cau' then update exam_live set q_end = now() where exam_code = p_code;
     elsif p_act = 'finish' then update exam_live set finished = true, q_end = least(q_end, now()) where exam_code = p_code;
     end if;
+    if exists (select 1 from exam_live where exam_code = p_code and finished) then perform exam_live_save(p_code); end if;
   end if;
   return exam_live_admin(p_user, p_pass, p_code);
+end $$;
+
+-- Các lượt đã thi của một đề, mới nhất trước.
+create or replace function public.exam_live_history(p_user text, p_pass text, p_code text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exam_check(p_user, p_pass);
+  return coalesce((select jsonb_agg(to_jsonb(r) order by r.ended_at desc) from exam_live_runs r where r.exam_code = p_code), '[]'::jsonb);
+end $$;
+
+create or replace function public.exam_live_history_delete(p_user text, p_pass text, p_code text, p_id uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform exam_check(p_user, p_pass);
+  update exam_live set keep = false where exam_code = p_code and run = p_id;
+  delete from exam_live_runs where id = p_id and exam_code = p_code;
+  return exam_live_history(p_user, p_pass, p_code);
 end $$;
 
 create or replace function public.exam_live_kick(p_user text, p_pass text, p_code text, p_id uuid) returns jsonb
@@ -176,9 +228,12 @@ begin
   return exam_live_admin(p_user, p_pass, p_code);
 end $$;
 
-revoke all on function public.exam_live_phase(public.exam_live), public.exam_live_board(text), public.exam_live_ten(text) from public, anon, authenticated;
+revoke all on function public.exam_live_phase(public.exam_live), public.exam_live_board(text), public.exam_live_ten(text), public.exam_live_save(text) from public, anon, authenticated;
 grant execute on function
   public.exam_live_info(text), public.exam_live_state(uuid), public.exam_live_join(text, text), public.exam_live_answer(uuid, int, int),
-  public.exam_live_admin(text, text, text), public.exam_live_act(text, text, text, text, int), public.exam_live_kick(text, text, text, uuid)
+  public.exam_live_admin(text, text, text), public.exam_live_act(text, text, text, text, int), public.exam_live_kick(text, text, text, uuid),
+  public.exam_live_history(text, text, text), public.exam_live_history_delete(text, text, text, uuid)
 to anon, authenticated;
+-- Lượt đã thi xong trước khi có lịch sử thì chép vào luôn.
+do $$ begin perform public.exam_live_save(exam_code) from public.exam_live where finished; end $$;
 notify pgrst, 'reload schema';

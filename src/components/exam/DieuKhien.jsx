@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { ArrowRight, Check, Copy, Download, Play, Presentation, QrCode, RotateCcw, Square, Trash2, Users } from 'lucide-react';
+import LichSu from '@/components/exam/LichSu';
 import { useStore } from '@/store/useStore';
 import { linkThi } from '@/lib/exam';
 import { diem, moManChieu, useManChieu, usePhong, xuatXepHang } from '@/lib/examLive';
@@ -35,7 +36,9 @@ export default function DieuKhien({ code, ql, cauHoi, baiCu }) {
   const tieuDe = { cho: 'Phòng chờ đang mở', cau: `Câu ${p?.cur + 1}/${p?.count}`, dapan: `Xếp hạng sau câu ${p?.cur + 1}/${p?.count}`, xong: 'Đã kết thúc' }[pha] || 'Chưa mở phòng thi';
   const dangThi = ['cau', 'dapan'].includes(pha), daTra = p?.answered && new Set(p.answered);
   const thongBao = loi || loiMang;
-  const hoiReset = (sau, ten = 'Reset bài') => hoi(`${ten === 'Reset bài' ? 'Reset bài về phòng chờ?' : 'Bắt đầu lượt thi mới?'} Tất cả đội và điểm thi trực tiếp của đề này sẽ bị xóa, ai muốn làm phải quét mã và đặt tên lại. Cần giữ điểm thì xuất Excel trước. Câu hỏi không thay đổi.`, () => { sau?.(); lam('reset'); }, ten);
+  // Database chưa chạy bản SQL mới thì chưa có lịch sử, phải nhắc xuất Excel kẻo mất điểm.
+  const giuDiem = p?.saves ? 'Kết quả lượt này vẫn xem lại được ở tab Lịch sử.' : 'Cần giữ điểm thì xuất Excel trước.';
+  const hoiReset = (sau, ten = 'Reset bài') => hoi(`${ten === 'Reset bài' ? 'Reset bài về phòng chờ?' : 'Bắt đầu lượt thi mới?'} Các đội đang có sẽ rời phòng, ai muốn làm phải quét mã và đặt tên lại. ${pha === 'cho' ? '' : giuDiem} Câu hỏi không thay đổi.`, () => { sau?.(); lam('reset'); }, ten);
   // Chưa mở phòng thì mở phòng chờ; đã thi xong thì phải reset mới có phòng chờ mới; đang thi thì phủ mã QR lên màn chiếu.
   const moQr = () => {
     if (pha === 'xong') { hoiReset(() => { if (!man.mo) chieu(); }, 'Bắt đầu bài mới'); return; }
@@ -70,7 +73,7 @@ export default function DieuKhien({ code, ql, cauHoi, baiCu }) {
             {pha === 'cho' && <button type="button" disabled={ban || !ds.length || !man.mo} onClick={() => lam('next')} className={CHINH}><Play className="h-4 w-4" aria-hidden="true" />Bắt đầu</button>}
             {pha === 'cho' && (!man.mo || !ds.length) && <p className="pb-1 text-sm text-zinc-300">{!man.mo ? 'Mở màn chiếu trước rồi mới bắt đầu được.' : 'Cần ít nhất một đội vào phòng chờ.'}</p>}
             {pha === 'xong' && <button type="button" disabled={ban} onClick={moQr} className={CHINH}><Play className="h-4 w-4" aria-hidden="true" />Bắt đầu bài mới</button>}
-            {pha === 'xong' && <p className="pb-1 text-sm text-zinc-300">Mở lại phòng chờ cho lượt thi mới, các đội quét mã và đặt tên lại. Cần giữ điểm thì xuất Excel trước.</p>}
+            {pha === 'xong' && <p className="pb-1 text-sm text-zinc-300">Mở lại phòng chờ cho lượt thi mới, các đội quét mã và đặt tên lại. {giuDiem}</p>}
             {dangHoi && <button type="button" disabled={ban} onClick={() => lam('stop')} className={CHINH}><Square className="h-4 w-4" aria-hidden="true" />Chốt câu này</button>}
             {pha === 'dapan' && <button type="button" disabled={ban} onClick={() => lam('next')} className={CHINH}>{cuoi ? 'Xem kết quả' : 'Câu tiếp theo'}<ArrowRight className="h-4 w-4" aria-hidden="true" /></button>}
             <button type="button" onClick={() => chieu()} className={PHU}><Presentation className="h-4 w-4" aria-hidden="true" />{man.mo ? 'Đưa màn chiếu lên trước' : 'Mở màn chiếu'}</button>
@@ -97,13 +100,13 @@ export default function DieuKhien({ code, ql, cauHoi, baiCu }) {
           </dl>
           <div className="flex flex-wrap items-center justify-between gap-3 p-4 md:px-6">
             <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
-              {[['hang', 'Xếp hạng'], ['cau', 'Câu hỏi'], ...(baiCu ? [['cu', 'Bài cũ']] : [])].map(([k, l]) => (
+              {[['hang', 'Xếp hạng'], ['cau', 'Câu hỏi'], ['su', 'Lịch sử'], ...(baiCu ? [['cu', 'Bài cũ']] : [])].map(([k, l]) => (
                 <button key={k} type="button" aria-pressed={xem === k} onClick={() => setXem(k)} className={`rounded-lg px-4 py-2 text-sm font-bold ${xem === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>{l}</button>
               ))}
             </div>
             {xem === 'hang' && ds.length > 0 && <button type="button" onClick={() => xuatXepHang(p)} className={`${NUT} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 focus-visible:outline-indigo-600`}><Download className="h-4 w-4" aria-hidden="true" />Xuất Excel</button>}
           </div>
-          {xem === 'cau' ? cauHoi : xem === 'cu' && baiCu ? baiCu : !ds.length ? (
+          {xem === 'cau' ? cauHoi : xem === 'su' ? <LichSu code={code} ql={ql} pha={pha} /> : xem === 'cu' && baiCu ? baiCu : !ds.length ? (
             <div className="flex min-h-[18rem] flex-col items-center justify-center px-6 py-12 text-center">
               <Users className="h-10 w-10 text-slate-400" aria-hidden="true" />
               <p className="mt-4 text-lg font-bold text-slate-900">{pha === 'cho' ? 'Đang chờ các đội vào' : 'Chưa có đội nào'}</p>
