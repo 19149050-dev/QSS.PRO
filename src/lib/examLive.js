@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Circle, Diamond, Heart, Hexagon, Pentagon, Square, Star, Triangle } from 'lucide-react';
 
 // Màu và hình của từng lựa chọn, giống nhau trên màn chiếu và trên máy người thi.
-export const MAU = ['bg-red-600', 'bg-blue-600', 'bg-amber-700', 'bg-green-700', 'bg-pink-700', 'bg-cyan-700', 'bg-slate-700', 'bg-stone-700'];
+export const MAU = ['bg-green-700', 'bg-[#0277BD]', 'bg-[#0B8583]', 'bg-[#5C8F00]', 'bg-emerald-900', 'bg-blue-700', 'bg-amber-800', 'bg-slate-600'];
 export const HINH = [Triangle, Diamond, Circle, Square, Star, Hexagon, Pentagon, Heart];
 export const diem = (n) => Number(n || 0).toLocaleString('vi-VN');
 

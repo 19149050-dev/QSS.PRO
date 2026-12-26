@@ -35,10 +35,10 @@ export default function DieuKhien({ code, ql, cauHoi, baiCu }) {
   const tieuDe = { cho: 'Phòng chờ đang mở', cau: `Câu ${p?.cur + 1}/${p?.count}`, dapan: `Xếp hạng sau câu ${p?.cur + 1}/${p?.count}`, xong: 'Đã kết thúc' }[pha] || 'Chưa mở phòng thi';
   const dangThi = ['cau', 'dapan'].includes(pha), daTra = p?.answered && new Set(p.answered);
   const thongBao = loi || loiMang;
-  const hoiReset = (sau) => hoi('Reset bài về phòng chờ? Tất cả đội và điểm thi trực tiếp của đề này sẽ bị xóa, ai muốn làm phải quét mã và đặt tên lại. Cần giữ điểm thì xuất Excel trước. Câu hỏi không thay đổi.', () => { sau?.(); lam('reset'); }, 'Reset bài');
+  const hoiReset = (sau, ten = 'Reset bài') => hoi(`${ten === 'Reset bài' ? 'Reset bài về phòng chờ?' : 'Bắt đầu lượt thi mới?'} Tất cả đội và điểm thi trực tiếp của đề này sẽ bị xóa, ai muốn làm phải quét mã và đặt tên lại. Cần giữ điểm thì xuất Excel trước. Câu hỏi không thay đổi.`, () => { sau?.(); lam('reset'); }, ten);
   // Chưa mở phòng thì mở phòng chờ; đã thi xong thì phải reset mới có phòng chờ mới; đang thi thì phủ mã QR lên màn chiếu.
   const moQr = () => {
-    if (pha === 'xong') { hoiReset(() => { if (!man.mo) chieu(); }); return; }
+    if (pha === 'xong') { hoiReset(() => { if (!man.mo) chieu(); }, 'Bắt đầu bài mới'); return; }
     if (dangThi && man.mo) { man.hienQr(!man.qr); return; }
     if (!man.mo && !chieu(dangThi)) return;
     if (!pha) lam('open');
@@ -64,16 +64,18 @@ export default function DieuKhien({ code, ql, cauHoi, baiCu }) {
             </div>
           )}
           {!pha && p !== undefined && <p className="mt-2 text-sm text-zinc-300">Mở màn chiếu, kéo cửa sổ đó sang máy chiếu, rồi mở QR cho các đội vào phòng chờ.</p>}
-          {p !== undefined && <p className="mt-3 flex items-center gap-2 text-sm font-semibold text-zinc-300" role="status"><span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${man.mo ? 'bg-emerald-400' : 'bg-zinc-500'}`} />{man.mo ? 'Màn chiếu đang mở' : 'Màn chiếu chưa mở'}</p>}
+          {p !== undefined && <p className="mt-3 flex items-center gap-2 text-sm font-semibold text-zinc-300" role="status"><span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${man.mo ? 'bg-emerald-400' : 'bg-zinc-500'}`} />{man.mo ? 'Màn chiếu đang mở. Nhấp đúp vào đó để toàn màn hình.' : 'Màn chiếu chưa mở'}</p>}
 
           <div className="mt-5 space-y-2">
             {pha === 'cho' && <button type="button" disabled={ban || !ds.length || !man.mo} onClick={() => lam('next')} className={CHINH}><Play className="h-4 w-4" aria-hidden="true" />Bắt đầu</button>}
             {pha === 'cho' && (!man.mo || !ds.length) && <p className="pb-1 text-sm text-zinc-300">{!man.mo ? 'Mở màn chiếu trước rồi mới bắt đầu được.' : 'Cần ít nhất một đội vào phòng chờ.'}</p>}
+            {pha === 'xong' && <button type="button" disabled={ban} onClick={moQr} className={CHINH}><Play className="h-4 w-4" aria-hidden="true" />Bắt đầu bài mới</button>}
+            {pha === 'xong' && <p className="pb-1 text-sm text-zinc-300">Mở lại phòng chờ cho lượt thi mới, các đội quét mã và đặt tên lại. Cần giữ điểm thì xuất Excel trước.</p>}
             {dangHoi && <button type="button" disabled={ban} onClick={() => lam('stop')} className={CHINH}><Square className="h-4 w-4" aria-hidden="true" />Chốt câu này</button>}
             {pha === 'dapan' && <button type="button" disabled={ban} onClick={() => lam('next')} className={CHINH}>{cuoi ? 'Xem kết quả' : 'Câu tiếp theo'}<ArrowRight className="h-4 w-4" aria-hidden="true" /></button>}
             <button type="button" onClick={() => chieu()} className={PHU}><Presentation className="h-4 w-4" aria-hidden="true" />{man.mo ? 'Đưa màn chiếu lên trước' : 'Mở màn chiếu'}</button>
-            {!(pha === 'cho' && man.mo) && <button type="button" disabled={ban} onClick={moQr} className={pha ? PHU : CHINH}><QrCode className="h-4 w-4" aria-hidden="true" />{!dangThi ? 'Mở QR vào phòng chờ' : man.mo && man.qr ? 'Ẩn mã QR' : 'Mở QR cho đội vào sau'}</button>}
-            {pha && <button type="button" disabled={ban} onClick={() => hoiReset()} className={PHU}><RotateCcw className="h-4 w-4" aria-hidden="true" />Reset bài</button>}
+            {pha !== 'xong' && !(pha === 'cho' && man.mo) && <button type="button" disabled={ban} onClick={moQr} className={pha ? PHU : CHINH}><QrCode className="h-4 w-4" aria-hidden="true" />{!dangThi ? 'Mở QR vào phòng chờ' : man.mo && man.qr ? 'Ẩn mã QR' : 'Mở QR cho đội vào sau'}</button>}
+            {pha && pha !== 'xong' && <button type="button" disabled={ban} onClick={() => hoiReset()} className={PHU}><RotateCcw className="h-4 w-4" aria-hidden="true" />Reset bài</button>}
             {dangThi && !cuoi && <button type="button" disabled={ban} onClick={() => hoi('Kết thúc cuộc thi ngay? Các câu còn lại sẽ không hỏi nữa.', () => lam('finish'), 'Kết thúc cuộc thi')} className={`${NUT} w-full text-zinc-300 hover:bg-zinc-800 hover:text-white focus-visible:outline-white`}>Kết thúc sớm</button>}
           </div>
 
