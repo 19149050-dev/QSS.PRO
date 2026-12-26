@@ -1,209 +1,172 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, Clock, ListChecks, User } from 'lucide-react';
-import { chuMoiCau, giayMoiCau, goi, tenDe, tron } from '@/lib/exam';
+import { Check, Users } from 'lucide-react';
+import BangHang from '@/components/exam/BangHang';
+import { goi, tenDe } from '@/lib/exam';
+import { diem, HINH, MAU, usePhong } from '@/lib/examLive';
 
-const NUT = 'inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3.5 text-base font-bold text-white hover:bg-indigo-700 disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600';
-const doc = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
-const ghi = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* chế độ ẩn danh: vẫn làm bài được, chỉ không giữ khi tải lại */ } };
-const chu = (e) => (e.message === 'CHUA_CAI' ? 'Hệ thống thi chưa sẵn sàng, hãy báo người ra đề.' : /fetch|network/i.test(e.message) ? 'Mất kết nối mạng, hãy thử lại.' : e.message);
+const NEN = 'min-h-screen bg-violet-900 text-white';
+const chu = (m) => (m === 'CHUA_CAI' ? 'Hệ thống thi chưa sẵn sàng, hãy báo người ra đề.' : /fetch|network/i.test(m) ? 'Mất kết nối mạng, đang tự thử lại.' : m);
+const kho = {
+  doc: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  ghi: (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* ẩn danh: vẫn thi được, chỉ không giữ khi tải lại */ } },
+};
 
-// Mỗi người một thứ tự câu và đáp án; dựa theo mã bài nên tải lại trang vẫn giữ nguyên.
-function xao(id, questions) {
-  let h = 2166136261;
-  for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  const rnd = () => { h = (h + 0x6d2b79f5) | 0; let t = Math.imul(h ^ (h >>> 15), 1 | h); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  return tron(questions.map((q, i) => ({ i, q: q.q, o: q.o.map((s, k) => ({ s, k })) })), rnd)
-    .map((q) => ({ ...q, o: q.o.some((x) => /(cả|tất cả).*(đúng|sai|trên)|(a|b|c|d)\s*(,|và)\s*(b|c|d)/i.test(x.s)) ? q.o : tron(q.o, rnd) }));
+function Giua({ children }) {
+  return <main className={`${NEN} flex flex-col items-center justify-center p-5 text-center`}><div className="w-full max-w-md" role="status">{children}</div></main>;
 }
 
-export default function TrangThi({ params }) {
-  const code = decodeURIComponent(params.code).toUpperCase();
-  const KHOA = `sw-thi-${code}`;
+function VaoPhong({ code, onVao }) {
   const [de, setDe] = useState(null);
-  const [bai, setBai] = useState(null);
   const [ten, setTen] = useState('');
-  const [tl, setTl] = useState({});
-  const [con, setCon] = useState(null); // số ms còn lại của câu đang hiện
-  const [n, setN] = useState(0);
   const [loi, setLoi] = useState('');
   const [ban, setBan] = useState(false);
-  const lech = useRef(0);
-  const dangNop = useRef(false);
-  const tlRef = useRef({});
-  const vt = useRef({ n: 0, bd: 0 }); // câu đang làm và lúc câu đó bắt đầu, theo giờ máy chủ
-  const lucQua = useRef(0);
-  const deBai = useRef(null);
-
-  const nhanBai = useCallback((b, cu) => {
-    lech.current = new Date(b.now) - Date.now();
-    if (!b.submitted) {
-      vt.current = Number.isInteger(cu?.n) && cu.bd ? { n: cu.n, bd: cu.bd } : { n: 0, bd: new Date(b.deadline) - deBai.current.minutes * 60000 };
-      setN(vt.current.n);
-    }
-    setBai(b);
-  }, []);
-  const mo = useCallback(async () => {
-    setLoi('');
-    try {
-      const cu = doc(KHOA);
-      if (cu?.id) {
-        const [b, d] = await Promise.all([goi('exam_resume', { p_id: cu.id }), goi('exam_info', { p_code: code })]);
-        if (b) {
-          deBai.current = d; tlRef.current = cu.tl || {}; setTl(tlRef.current); nhanBai(b, cu); return;
-        }
-        localStorage.removeItem(KHOA);
-      }
-      const d = await goi('exam_info', { p_code: code });
-      if (!d) throw new Error('Không tìm thấy đề thi này. Hãy quét lại mã QR.');
-      deBai.current = d; setDe(d);
-    } catch (e) { setLoi(chu(e)); }
-  }, [KHOA, code, nhanBai]);
-  useEffect(() => { mo(); }, [mo]);
-
-  const luu = useCallback((id) => ghi(KHOA, { id, tl: tlRef.current, ...vt.current }), [KHOA]);
+  useEffect(() => {
+    let song = true;
+    const hoi = () => goi('exam_live_info', { p_code: code }).then((d) => { if (song) { setDe(d || false); setLoi((l) => (/kết nối/.test(l) ? '' : l)); } }, (e) => song && setLoi(chu(e.message)));
+    hoi();
+    const t = setInterval(hoi, 3000);
+    return () => { song = false; clearInterval(t); };
+  }, [code]);
   const vao = async (e) => {
     e.preventDefault();
-    if (ten.trim().length < 2) { setLoi('Hãy nhập họ tên của bạn.'); return; }
+    if (ten.trim().length < 2) { setLoi('Hãy nhập tên đội, ít nhất 2 ký tự.'); return; }
     setBan(true); setLoi('');
-    try { const b = await goi('exam_start', { p_code: code, p_name: ten }); tlRef.current = {}; setTl({}); nhanBai(b); luu(b.id); window.scrollTo(0, 0); }
-    catch (x) { setLoi(chu(x)); } finally { setBan(false); }
+    try { onVao((await goi('exam_live_join', { p_code: code, p_name: ten })).id); } catch (x) { setLoi(chu(x.message)); setBan(false); }
   };
-  const nop = useCallback(async () => {
-    if (dangNop.current || !bai) return;
-    dangNop.current = true; setBan(true); setLoi('');
-    try {
-      const b = await goi('exam_submit', { p_id: bai.id, p_answers: Array.from({ length: bai.count }, (_, i) => tlRef.current[i] ?? null) });
-      nhanBai(b); window.scrollTo(0, 0);
-    } catch (e) { setLoi(`Chưa nộp được. ${chu(e)} Bài làm vẫn còn trên máy này, web đang tự thử lại.`); } finally { dangNop.current = false; setBan(false); }
-  }, [bai, nhanBai]);
-
-  const lam = bai && !bai.submitted;
-  const moiCau = bai && deBai.current ? giayMoiCau(deBai.current.minutes, bai.count) * 1000 : 0;
-  useEffect(() => {
-    if (!lam) return undefined;
-    let lan = 0;
-    const tick = () => {
-      const gio = Date.now() + lech.current;
-      let { n: k, bd } = vt.current;
-      while (k < bai.count && gio >= bd + moiCau) { k += 1; bd += moiCau; } // hết giờ câu nào thì qua câu mới
-      if (k !== vt.current.n) { vt.current = { n: k, bd }; lucQua.current = Date.now(); luu(bai.id); }
-      setN(k);
-      if (k < bai.count) setCon(bd + moiCau - gio);
-      else if (Date.now() - lan > 5000) { lan = Date.now(); nop(); } // hết câu: tự nộp, mất mạng thì thử lại mỗi 5 giây
-    };
-    tick();
-    const t = setInterval(tick, 200);
-    return () => clearInterval(t);
-  }, [lam, bai, moiCau, nop, luu]);
-  const qua = () => {
-    if (Date.now() - lucQua.current < 500) return; // bấm đúp không làm mất câu sau
-    lucQua.current = Date.now();
-    vt.current = { n: vt.current.n + 1, bd: Date.now() + lech.current };
-    luu(bai.id); setCon(moiCau); setN(vt.current.n);
-  };
-  const tieuDe = useRef(null);
-  useEffect(() => { if (lam) { window.scrollTo(0, 0); tieuDe.current?.focus({ preventScroll: true }); } }, [n, lam]);
-
-  const cau = useMemo(() => (bai?.questions ? xao(bai.id, bai.questions) : []), [bai]);
-  const chon = (i, k) => { tlRef.current = { ...tlRef.current, [i]: k }; setTl(tlRef.current); luu(bai.id); };
-  const Bao = loi ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">{loi}</p> : null;
-
-  if (lam && n >= bai.count) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-zinc-950 p-6 text-center text-white">
-        <div className="w-full max-w-sm space-y-5" role="status">
-          <p className="text-2xl font-black">{ban || !loi ? 'Đang nộp bài...' : 'Chưa nộp được bài'}</p>
-          {loi ? <>{Bao}<button type="button" onClick={nop} disabled={ban} className={NUT}>Nộp lại</button></> : <p className="text-zinc-300">Đừng tắt trang này.</p>}
-        </div>
-      </main>
-    );
-  }
-  if (lam) {
-    const q = cau[n], s = Math.max(0, Math.ceil((con ?? moiCau) / 1000)), gap = s <= Math.min(10, moiCau / 4000);
-    const daChon = tl[q.i] !== undefined, cuoi = n === bai.count - 1;
-    return (
-      <main className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
-        <header className="sticky top-0 z-10 bg-zinc-950 text-white">
-          <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-3 md:py-4">
-            <div className="min-w-0">
-              <p className="text-xl font-black tabular-nums md:text-2xl">Câu {n + 1}<span className="text-zinc-400">/{bai.count}</span></p>
-              <p className="truncate text-sm text-zinc-300">{bai.name}</p>
-            </div>
-            <p role="timer" aria-label="Thời gian còn lại của câu này" className={`flex items-center gap-2 rounded-xl px-3 py-2 text-2xl font-black tabular-nums md:text-3xl ${gap ? 'bg-red-600' : 'bg-zinc-800'}`}>
-              <Clock className="h-5 w-5" aria-hidden="true" />{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}
-            </p>
-          </div>
-          <div className="h-1.5 bg-zinc-800" aria-hidden="true"><div key={n} className={`h-full transition-[width] duration-200 ease-linear motion-reduce:transition-none ${gap ? 'bg-red-500' : 'bg-indigo-500'}`} style={{ width: `${Math.max(0, Math.min(100, ((con ?? moiCau) / moiCau) * 100))}%` }} /></div>
-        </header>
-
-        <div className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 md:py-10">
-          <p className="text-sm font-semibold text-slate-600">{tenDe(bai.title)}</p>
-          <h1 ref={tieuDe} tabIndex={-1} id="cau-hoi" className="mt-3 break-words text-xl font-bold leading-relaxed focus:outline-none md:text-2xl md:leading-relaxed">{q.q}</h1>
-          <div key={q.i} role="radiogroup" aria-labelledby="cau-hoi" className="mt-6 space-y-3">
-            {q.o.map((o, v) => {
-              const c = tl[q.i] === o.k;
-              return (
-                <label key={o.k} className={`flex min-h-[60px] cursor-pointer items-center gap-4 rounded-2xl border-2 px-4 py-3 text-base transition-colors focus-within:ring-4 focus-within:ring-indigo-200 md:text-lg ${c ? 'border-indigo-600 bg-indigo-50 font-semibold' : 'border-slate-200 bg-white hover:border-slate-400'}`}>
-                  <input type="radio" name={`q${q.i}`} checked={c} onChange={() => chon(q.i, o.k)} className="sr-only" />
-                  <span aria-hidden="true" className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-base font-black ${c ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}`}>{c ? <Check className="h-5 w-5" /> : 'ABCDEFGH'[v]}</span>
-                  <span className="min-w-0 flex-1 break-words">{o.s}</span>
-                </label>
-              );
-            })}
-          </div>
-        </div>
-
-        <footer className="sticky bottom-0 border-t border-slate-200 bg-white">
-          <div className="mx-auto flex max-w-3xl flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-            <p className="text-center text-sm text-slate-600 sm:text-left">Hết giờ tự qua câu mới. Không quay lại câu trước.</p>
-            <button type="button" onClick={qua} className={`${daChon ? NUT : NUT.replace('bg-indigo-600', 'bg-white').replace('text-white', 'text-slate-800').replace('hover:bg-indigo-700', 'hover:bg-slate-50').concat(' border border-slate-300')} sm:w-auto sm:min-w-[13rem]`}>
-              {cuoi ? (daChon ? 'Nộp bài' : 'Bỏ qua và nộp bài') : daChon ? 'Câu tiếp theo' : 'Bỏ qua câu này'}<ArrowRight className="h-5 w-5" aria-hidden="true" />
-            </button>
-          </div>
-        </footer>
-      </main>
-    );
-  }
-
-  const tieu = bai?.title || de?.title;
+  if (de === false) return <Giua><p className="text-xl font-bold">Không tìm thấy đề thi này. Hãy quét lại mã QR.</p></Giua>;
+  const moCua = de && !['dong', 'xong'].includes(de.phase);
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 p-4 text-slate-900">
-      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white">
-        {tieu && (
-          <div className="bg-zinc-950 px-6 py-7 text-white">
-            <h1 className="break-words text-2xl font-black leading-tight">{tenDe(tieu)}</h1>
-            {de && !bai && (
-              <ul className="mt-4 space-y-2 text-zinc-200">
-                <li className="flex items-center gap-3"><ListChecks className="h-5 w-5 shrink-0 text-zinc-400" aria-hidden="true" />{de.count} câu, hiện lần lượt từng câu</li>
-                <li className="flex items-center gap-3"><Clock className="h-5 w-5 shrink-0 text-zinc-400" aria-hidden="true" />Mỗi câu {chuMoiCau(de.minutes, de.count)}, tổng {de.minutes} phút</li>
-              </ul>
-            )}
-            {bai && <p className="mt-3 flex items-center gap-2 text-zinc-200"><User className="h-5 w-5 shrink-0 text-zinc-400" aria-hidden="true" />{bai.name}</p>}
+    <Giua>
+      {de ? <h1 className="break-words text-3xl font-black leading-tight">{tenDe(de.title)}</h1> : !loi && <p className="text-violet-200">Đang mở phòng thi...</p>}
+      {de && <p className="mt-3 text-violet-200">{de.count} câu, mỗi câu {de.seconds} giây</p>}
+      {moCua && (
+        <form onSubmit={vao} className="mt-8 space-y-3 rounded-2xl bg-white p-4 text-zinc-950">
+          <label className="block"><span className="sr-only">Tên đội</span>
+            <input value={ten} onChange={(e) => setTen(e.target.value)} maxLength={40} autoComplete="off" placeholder="Tên đội" className="w-full rounded-lg border-2 border-zinc-400 px-4 py-3.5 text-center text-xl font-bold placeholder:text-zinc-500 focus:border-violet-700 focus:outline-none" />
+          </label>
+          <button type="submit" disabled={ban} className="w-full rounded-lg bg-zinc-900 px-5 py-4 text-xl font-black text-white hover:bg-zinc-700 disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700">{ban ? 'Đang vào...' : 'Vào phòng chờ'}</button>
+        </form>
+      )}
+      {de && !moCua && <p className="mt-8 text-lg font-semibold">{de.phase === 'xong' ? 'Cuộc thi này đã kết thúc.' : 'Phòng thi chưa mở. Cứ giữ trang này, khi mở sẽ tự hiện ô nhập tên đội.'}</p>}
+      {loi && <p role="alert" className="mt-5 rounded-lg bg-red-700 px-4 py-3 font-semibold">{loi}</p>}
+    </Giua>
+  );
+}
+
+function DangThi({ id, onMat }) {
+  const lay = useMemo(() => () => goi('exam_live_state', { p_id: id }), [id]);
+  const { phong: p, loi, nhan, chuanBi, giay, tyLe } = usePhong(lay);
+  const [chon, setChon] = useState(null); // { cur, k } vừa bấm, chờ máy chủ nhận
+  const [loiGui, setLoiGui] = useState('');
+  const daVao = useRef(false); // vừa quét lại mã mà máy còn nhớ đội cũ thì cho đặt tên luôn
+  useEffect(() => { if (p) daVao.current = true; else if (p === null) onMat(daVao.current); }, [p, onMat]);
+  useEffect(() => { setLoiGui(''); window.scrollTo(0, 0); }, [p?.cur, p?.phase]);
+  useEffect(() => { // giữ màn hình điện thoại sáng trong lúc thi
+    let khoa;
+    const giu = () => { if (!document.hidden) navigator.wakeLock?.request('screen').then((k) => { khoa = k; }, () => {}); };
+    giu(); document.addEventListener('visibilitychange', giu);
+    return () => { document.removeEventListener('visibilitychange', giu); khoa?.release().catch(() => {}); };
+  }, []);
+
+  if (!p) return <Giua><p className="text-violet-200">{loi ? chu(loi) : 'Đang vào phòng chờ...'}</p></Giua>;
+  const MatMang = loi ? <p role="alert" className="bg-amber-300 px-4 py-2 text-center text-sm font-bold text-zinc-950">{chu(loi)}</p> : null;
+  const top = (p.top || []).map((t, i) => ({ id: i, hang: t.rank, name: t.name, points: t.points, me: t.me }));
+
+  if (p.phase === 'cho') {
+    return (
+      <main className={`${NEN} flex flex-col`}>
+        {MatMang}
+        <div className="m-auto w-full max-w-2xl px-5 py-10 text-center">
+          <p className="break-words text-5xl font-black">{p.name}</p>
+          <p className="mt-4 text-xl font-semibold text-violet-200" role="status">Đội bạn đã vào phòng. Chờ admin bắt đầu.</p>
+          <p className="mt-12 flex items-center justify-center gap-2 text-lg font-bold"><Users className="h-5 w-5" aria-hidden="true" />{p.players} đội trong phòng chờ</p>
+          <ul className="mt-4 flex flex-wrap justify-center gap-2">
+            {top.map((t) => <li key={t.id} className={`max-w-full break-words rounded-lg px-4 py-2 text-lg font-bold ${t.me ? 'bg-white text-violet-900' : 'bg-violet-950'}`}>{t.name}</li>)}
+          </ul>
+        </div>
+      </main>
+    );
+  }
+  if (p.phase === 'xong') {
+    return (
+      <main className={`${NEN} px-4 py-10`}>
+        <div className="mx-auto max-w-2xl">
+          <div className="text-center" role="status">
+            <p className="break-words text-2xl font-bold text-violet-200">{p.name}</p>
+            <p className="mt-2 text-6xl font-black">Hạng {p.rank}<span className="text-3xl text-violet-300">/{p.players}</span></p>
+            <p className="mt-3 text-xl font-bold tabular-nums">{diem(p.points)} điểm, đúng {p.correct}/{p.count} câu</p>
           </div>
-        )}
-        <div className="space-y-5 p-6">
-          {bai ? (
-            <div className="py-4 text-center" role="status">
-              <p className="text-sm font-semibold text-slate-600">Điểm của bạn</p>
-              <p className="mt-1 text-7xl font-black tabular-nums">{(+bai.score).toLocaleString('vi-VN')}</p>
-              <p className="mt-3 text-lg font-semibold text-slate-800">Đúng {bai.correct}/{bai.count} câu</p>
-              <p className="mt-6 text-sm text-slate-600">Bài đã nộp, điểm đã gửi về cho người ra đề.</p>
-            </div>
-          ) : de ? (de.is_open ? (
-            <form onSubmit={vao} className="space-y-5">
-              <label className="block font-bold">Họ và tên
-                <input value={ten} onChange={(e) => setTen(e.target.value)} maxLength={80} autoComplete="name" className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3.5 text-base font-normal focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200" />
-              </label>
-              {Bao}
-              <button type="submit" disabled={ban} className={NUT}>{ban ? 'Đang mở đề...' : 'Bắt đầu làm bài'}{!ban && <ArrowRight className="h-5 w-5" aria-hidden="true" />}</button>
-              <p className="text-sm text-slate-600">Đồng hồ chạy ngay khi bấm. Hết giờ câu nào thì tự qua câu mới, không quay lại được.</p>
-            </form>
-          ) : <><p className="font-semibold">Đề thi chưa mở hoặc đã đóng. Chờ người ra đề mở rồi bấm kiểm tra lại.</p><button type="button" onClick={mo} className={NUT}>Kiểm tra lại</button></>
-          ) : loi ? <>{Bao}<button type="button" onClick={mo} className={NUT}>Thử lại</button></> : <p className="py-6 text-center text-slate-600">Đang mở đề thi...</p>}
+          <div className="mt-8"><BangHang ds={top} /></div>
+        </div>
+      </main>
+    );
+  }
+  if (chuanBi > 0) return <Giua><p className="text-2xl font-bold">Câu {p.cur + 1}/{p.count}</p><p className="mt-4 text-9xl font-black tabular-nums">{chuanBi}</p><p className="mt-4 text-xl font-semibold text-violet-200">Chuẩn bị</p></Giua>;
+
+  if (p.phase === 'dapan') { // hết giờ: xếp hạng các đội
+    const dung = p.choice === p.a, Hinh = HINH[p.a % HINH.length];
+    return (
+      <main className={`${NEN} flex flex-col`}>
+        {MatMang}
+        <div role="status" className={`px-4 py-6 text-center ${dung ? 'bg-green-700' : 'bg-red-700'}`}>
+          <p className="text-3xl font-black">{dung ? `Đúng, +${diem(p.gained)} điểm` : p.choice === null ? 'Hết giờ, đội chưa trả lời' : 'Chưa đúng'}</p>
+        </div>
+        <div className="mx-auto w-full max-w-2xl flex-1 px-4 py-6">
+          <p className="text-sm font-semibold text-violet-200">Đáp án đúng câu {p.cur + 1}</p>
+          <p className={`mt-2 flex items-center gap-3 rounded-lg px-4 py-3 text-lg font-bold ${MAU[p.a % MAU.length]}`}><Hinh className="h-5 w-5 shrink-0 fill-current" aria-hidden="true" /><span className="min-w-0 flex-1 break-words">{p.o[p.a]}</span><Check className="h-6 w-6 shrink-0" aria-hidden="true" /></p>
+          <h1 className="mb-3 mt-8 text-2xl font-black">Xếp hạng các đội</h1>
+          {top.length ? <BangHang ds={top} /> : <p className="text-lg font-bold">Hạng {p.rank}/{p.players}, {diem(p.points)} điểm</p>}
+          <p className="mt-6 text-center font-semibold text-violet-200">{p.cur + 1 < p.count ? 'Chờ admin qua câu mới.' : 'Chờ admin công bố kết quả.'}</p>
+        </div>
+      </main>
+    );
+  }
+
+  const cua = p.choice ?? (chon?.cur === p.cur ? chon.k : null), daChon = cua !== null, khoa = daChon || giay <= 0;
+  const tra = async (k) => {
+    if (khoa) return;
+    setChon({ cur: p.cur, k }); setLoiGui('');
+    try { await nhan(goi('exam_live_answer', { p_id: id, p_cur: p.cur, p_choice: k })); }
+    catch { setChon(null); setLoiGui('Chưa gửi được câu trả lời, hãy bấm lại.'); }
+  };
+  return (
+    <main className={`${NEN} flex flex-col`}>
+      {MatMang}
+      <div className="h-2 bg-violet-950" aria-hidden="true"><div className={`h-full ${giay <= 5 ? 'bg-red-500' : 'bg-white'}`} style={{ width: `${tyLe * 100}%` }} /></div>
+      <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-4 py-3">
+        <div className="min-w-0"><h1 className="text-xl font-black tabular-nums">Câu {p.cur + 1}/{p.count}</h1><p className="truncate font-semibold text-violet-200">{p.name}, {diem(p.points)} điểm</p></div>
+        <p role="timer" aria-label="Số giây còn lại" className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-3xl font-black tabular-nums ${giay <= 5 ? 'bg-red-600' : 'bg-violet-700'}`}>{giay}</p>
+      </header>
+      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-3 px-3 pb-4">
+        <p className="min-h-6 text-center font-semibold" role="status">{loiGui ? <span className="text-amber-300">{loiGui}</span> : daChon ? 'Đã ghi nhận. Chờ các đội khác.' : giay <= 0 ? 'Hết giờ.' : 'Xem câu hỏi trên màn chiếu. Chỉ được chọn một lần.'}</p>
+        <div className="grid flex-1 auto-rows-fr gap-3 sm:grid-cols-2">
+          {p.o.map((o, k) => {
+            const Hinh = HINH[k % HINH.length];
+            return (
+              <button key={`${p.cur}-${k}`} type="button" disabled={khoa} aria-pressed={k === cua} onClick={() => tra(k)}
+                className={`flex min-h-[72px] items-center gap-4 rounded-lg px-5 py-3 text-left text-lg font-bold focus-visible:outline focus-visible:outline-4 focus-visible:outline-white md:text-2xl ${MAU[k % MAU.length]} ${khoa && k !== cua ? 'opacity-40' : ''} ${k === cua ? 'ring-4 ring-white' : ''}`}>
+                <Hinh className="h-7 w-7 shrink-0 fill-current" aria-hidden="true" />
+                <span className="min-w-0 flex-1 break-words">{o}</span>
+                {k === cua && <Check className="h-7 w-7 shrink-0" aria-label="Đội bạn chọn" />}
+              </button>
+            );
+          })}
         </div>
       </div>
     </main>
   );
+}
+
+export default function TrangThiTrucTiep({ params }) {
+  const code = decodeURIComponent(params.code).toUpperCase(), KHOA = `sw-live-${code}`;
+  const [id, setId] = useState(undefined);
+  const [biXoa, setBiXoa] = useState(false); // admin đã reset bài hoặc mời đội ra: phải quét mã lại
+  useEffect(() => { setId(kho.doc(KHOA)); }, [KHOA]);
+  const vao = (v) => { kho.ghi(KHOA, v); setId(v); };
+  const mat = useCallback((dangTrongPhong) => { kho.ghi(KHOA, null); setBiXoa(dangTrongPhong); setId(null); }, [KHOA]);
+  if (biXoa) return <Giua><p className="text-3xl font-black">Đội của bạn không còn trong phòng</p><p className="mt-4 text-lg font-semibold text-violet-200">Admin đã reset bài hoặc mời đội ra. Quét lại mã QR trên màn chiếu và đặt tên để vào lại.</p></Giua>;
+  if (id === undefined) return <Giua><p className="text-violet-200">Đang mở phòng thi...</p></Giua>;
+  return id ? <DangThi key={id} id={id} onMat={mat} /> : <VaoPhong code={code} onVao={vao} />;
 }

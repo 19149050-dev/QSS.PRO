@@ -1,11 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
-import { ArrowLeft, Check, Clock, Copy, Download, FileQuestion, FileText, ListChecks, Lock, Maximize2, Plus, Sparkles, Trash2, Upload, Users, X } from 'lucide-react';
+import { ArrowLeft, Check, Clock, Copy, Download, FileQuestion, FileText, ListChecks, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 import { supabase } from '@/lib/supabase';
-import { cauLenhAI, chuMoiCau, docFile, goi, kemNoiDung, linkThi, tachCau, taoCau, tenDe, tron, tuVanBan } from '@/lib/exam';
+import { cauLenhAI, docFile, goi, kemNoiDung, tachCau, taoCau, tenDe, tron, tuVanBan } from '@/lib/exam';
+import DieuKhien from '@/components/exam/DieuKhien';
 
 const NUT = 'inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600';
 const CHINH = `${NUT} bg-indigo-600 text-white hover:bg-indigo-700`;
@@ -136,7 +136,6 @@ function TaoDe({ kieu, onXong, onHuy }) {
   const [title, setTitle] = useState('');
   const [soCau, setSoCau] = useState('20');
   const [soChon, setSoChon] = useState('4');
-  const [soPhut, setSoPhut] = useState(tuNoiDung ? '20' : '');
   const [cau, setCau] = useState([]);
   const [dan, setDan] = useState('');
   const [moAI, setMoAI] = useState(false);
@@ -178,11 +177,10 @@ function TaoDe({ kieu, onXong, onHuy }) {
   const thieu = cau.findIndex((c) => c.a < 0 || !c.q.trim() || c.o.some((x) => !x.trim()));
   const luu = async () => {
     if (!title.trim()) { setLoi('Hãy nhập tên đề thi.'); return; }
-    if (!trongKhoang(soPhut, 1, 600)) { setLoi('Hãy nhập thời gian làm bài, từ 1 đến 600 phút.'); return; }
     if (thieu >= 0) { setLoi(`Câu ${thieu + 1} còn thiếu nội dung hoặc đáp án đúng.`); document.getElementById(`cau-${thieu}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     setDangLuu(true); setLoi('');
     try {
-      const code = await ql('exam_create', { p_title: title, p_minutes: +soPhut, p_questions: cau.map(({ q, o, a }) => ({ q: q.trim(), o: o.map((x) => x.trim()), a })) });
+      const code = await ql('exam_create', { p_title: title, p_minutes: Math.ceil((cau.length * 20) / 60), p_questions: cau.map(({ q, o, a }) => ({ q: q.trim(), o: o.map((x) => x.trim()), a })) });
       await ql('exam_set_open', { p_code: code, p_open: false }).catch(() => {}); // đề mới nằm chờ, tới giờ mới mở
       onXong(code);
     } catch (e) { setLoi(e.message); setDangLuu(false); }
@@ -204,10 +202,9 @@ function TaoDe({ kieu, onXong, onHuy }) {
         )}
         {tuNoiDung && van && (
           <>
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2">
               <So label="Số câu hỏi" value={soCau} onChange={setSoCau} min={1} max={200} />
               <So label="Số đáp án mỗi câu" value={soChon} onChange={setSoChon} min={2} max={6} />
-              <So label="Thời gian (phút)" value={soPhut} onChange={setSoPhut} min={1} max={600} />
             </div>
             <div className="flex flex-wrap gap-2">
               <button type="button" disabled={!soOk} onClick={() => setMoAI(!moAI)} aria-expanded={moAI} className={CHINH}><Sparkles className="h-4 w-4" />Soạn bằng ChatGPT (câu hay hơn)</button>
@@ -234,18 +231,15 @@ function TaoDe({ kieu, onXong, onHuy }) {
       {cau.length > 0 && (
         <>
           <section ref={cuon} className={`${KHUNG} scroll-mt-4`}>
-            <div className="grid gap-4 sm:grid-cols-[1fr_11rem]">
-              <label className="block text-sm font-bold text-slate-700">Tên đề thi
-                <input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} className={`${O} mt-1.5 font-normal`} />
-              </label>
-              <So label={tuNoiDung ? 'Thời gian (phút)' : 'Làm trong bao nhiêu phút?'} value={soPhut} onChange={setSoPhut} min={1} max={600} />
-            </div>
+            <label className="block text-sm font-bold text-slate-700">Tên đề thi
+              <input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} className={`${O} mt-1.5 font-normal`} />
+            </label>
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <button type="button" onClick={luu} disabled={dangLuu} className={CHINH}>{dangLuu ? 'Đang lưu...' : `Lưu đề ${cau.length} câu`}</button>
               <button type="button" onClick={() => setCau(cau.map((c) => { const t = tron(c.o.map((o, i) => [o, i === c.a])); return { ...c, o: t.map((x) => x[0]), a: t.findIndex((x) => x[1]) }; }))} className={PHU}>Trộn vị trí đáp án</button>
             </div>
-            {trongKhoang(soPhut, 1, 600) && <p className="mt-3 text-sm font-semibold text-slate-800">Mỗi câu được {chuMoiCau(+soPhut, cau.length)}, hết giờ tự qua câu mới.</p>}
-            <p className="mt-1 text-sm text-slate-600">Đề được lưu sẵn, chưa ai vào thi được. Tới giờ, bấm “Mở thi” để hiện mã QR.</p>
+            <p className="mt-3 text-sm font-semibold text-slate-800">Mỗi câu 20 giây, bạn là người bấm qua câu mới.</p>
+            <p className="mt-1 text-sm text-slate-600">Đề được lưu sẵn, chưa ai vào thi được. Tới giờ, mở đề rồi bấm “Xuất mã QR” để bật cửa sổ trình chiếu.</p>
           </section>
           <SuaCau cau={cau} setCau={setCau} />
         </>
@@ -254,34 +248,23 @@ function TaoDe({ kieu, onXong, onHuy }) {
   );
 }
 
-function ChiTiet({ code, moNgay, onVe }) {
+function ChiTiet({ code, onVe }) {
   const ql = useQuanLy();
   const hoi = useStore((s) => s.openGlobalConfirm);
   const [de, setDe] = useState(null);
   const [loi, setLoi] = useState('');
-  const [qr, setQr] = useState('');
-  const [to, setTo] = useState(false);
-  const [xem, setXem] = useState('diem');
-  const [chep, setChep] = useState(false);
-  const link = linkThi(code);
 
   const tai = useCallback(async () => {
     try { const d = await ql('exam_detail', { p_code: code }); if (!d) throw new Error('Không tìm thấy đề này.'); setDe(d); setLoi(''); } catch (e) { setLoi(e.message); }
   }, [ql, code]);
-  useEffect(() => { tai(); const t = setInterval(() => { if (!document.hidden) tai(); }, 4000); return () => clearInterval(t); }, [tai]);
-  useEffect(() => { QRCode.toDataURL(link, { width: 900, margin: 2 }).then(setQr); }, [link]);
-  useEffect(() => { if (!to) return undefined; const f = (e) => e.key === 'Escape' && setTo(false); window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f); }, [to]);
-
-  const lam = async (ham, them) => { try { await ql(ham, them); await tai(); return true; } catch (e) { setLoi(e.message); return false; } };
-  const moThi = async () => { if (await lam('exam_set_open', { p_code: code, p_open: true })) setTo(true); };
-  const daMo = useRef(false);
-  useEffect(() => { if (moNgay && !daMo.current) { daMo.current = true; moThi(); } }); // bấm "Mở thi" từ danh sách
+  useEffect(() => { tai(); }, [tai]);
+  const lam = async (ham, them) => { try { await ql(ham, them); await tai(); } catch (e) { setLoi(e.message); } };
   if (!de) return <div className="mx-auto max-w-5xl space-y-4"><button type="button" onClick={onVe} className={PHU}><ArrowLeft className="h-4 w-4" />Danh sách đề</button>{loi ? <Loi>{loi}</Loi> : <p className="text-sm text-slate-600">Đang tải đề...</p>}</div>;
 
+  // Bài nộp theo kiểu tự làm trước đây, giữ lại để xem.
   const nop = de.subs.filter((s) => s.submitted_at), tong = de.questions.length;
   const xepHang = [...nop].sort((a, b) => b.score - a.score || (new Date(a.submitted_at) - new Date(a.started_at)) - (new Date(b.submitted_at) - new Date(b.started_at)));
   const hang = [...xepHang, ...de.subs.filter((s) => !s.submitted_at)];
-  const tb = nop.length ? (nop.reduce((t, s) => t + +s.score, 0) / nop.length).toFixed(2) : '-';
   const tyLe = de.questions.map((q, i) => nop.filter((s) => s.answers?.[i] === q.a).length);
   const xuat = async () => {
     const X = await import('xlsx-js-style');
@@ -292,90 +275,22 @@ function ChiTiet({ code, moNgay, onVe }) {
     X.writeFile(wb, `Bang diem ${de.title.replace(/[\\/:*?"<>|]/g, ' ')}.xlsx`);
   };
 
-  const dangLam = de.subs.length - nop.length;
-  return (
-    <div className="mx-auto max-w-7xl space-y-6">
-      <div>
-        <button type="button" onClick={onVe} className={VE}><ArrowLeft className="h-4 w-4" />Danh sách đề</button>
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h1 className="min-w-0 break-words text-2xl font-black text-slate-900 md:text-3xl">{tenDe(de.title)}</h1>
-          <TrangThai mo={de.is_open} soBai={de.subs.length} />
-        </div>
-        <p className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold text-slate-600">
-          <span className="inline-flex items-center gap-1.5"><ListChecks className="h-4 w-4" aria-hidden="true" />{tong} câu</span>
-          <span className="inline-flex items-center gap-1.5"><Clock className="h-4 w-4" aria-hidden="true" />{de.minutes} phút, mỗi câu {chuMoiCau(de.minutes, tong)}</span>
-        </p>
-      </div>
-      <Loi>{loi}</Loi>
-
-      <div className="grid items-start gap-6 lg:grid-cols-[21rem_minmax(0,1fr)]">
-        <section aria-label="Mã vào thi" className="rounded-3xl bg-zinc-950 p-6 text-white lg:sticky lg:top-6">
-          {qr && de.is_open ? (
-            <button type="button" onClick={() => setTo(true)} aria-label="Phóng to mã QR" className="block w-full overflow-hidden rounded-2xl bg-white p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">
-              <img src={qr} alt={`Mã QR mở đề ${code}`} className="w-full" />
-            </button>
-          ) : (
-            <div className="flex aspect-square w-full flex-col items-center justify-center gap-4 rounded-2xl border border-zinc-700 bg-zinc-900 p-6 text-center">
-              <Lock className="h-10 w-10 text-zinc-400" aria-hidden="true" />
-              <p className="text-sm text-zinc-200">{hang.length ? 'Đề đã đóng. Mở lại thì mã QR cũ vẫn dùng được.' : 'Đề đã lưu sẵn. Tới giờ, bấm nút bên dưới để hiện mã QR.'}</p>
-            </div>
-          )}
-          <div className="mt-5 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-zinc-400">Mã đề</p>
-              <p className="text-3xl font-black tracking-widest">{code}</p>
-            </div>
-            <button type="button" onClick={() => navigator.clipboard.writeText(link).then(() => { setChep(true); setTimeout(() => setChep(false), 2000); }, () => setLoi('Trình duyệt không cho chép.'))}
-              className={`${NUT} shrink-0 border border-zinc-700 text-white hover:bg-zinc-800 focus-visible:outline-white`}>{chep ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}{chep ? 'Đã chép' : 'Chép link'}</button>
-          </div>
-          <button type="button" onClick={de.is_open ? () => setTo(true) : moThi} className={`${NUT} mt-5 w-full bg-white py-3 text-zinc-950 hover:bg-zinc-200 focus-visible:outline-white`}><Maximize2 className="h-4 w-4" />{de.is_open ? 'Chiếu mã QR' : 'Mở thi và chiếu QR'}</button>
-          {de.is_open && <button type="button" onClick={() => lam('exam_set_open', { p_code: code, p_open: false })} className={`${NUT} mt-2 w-full text-zinc-300 hover:bg-zinc-800 hover:text-white focus-visible:outline-white`}><Lock className="h-4 w-4" />Đóng đề</button>}
-        </section>
-
-        <section className="min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white">
-          <dl className="grid grid-cols-3 divide-x divide-slate-200 border-b border-slate-200" aria-live="polite">
-            {[['Đã nộp', nop.length], ['Đang làm', dangLam], ['Điểm trung bình', tb === '-' ? '-' : (+tb).toLocaleString('vi-VN')]].map(([l, v]) => (
-              <div key={l} className="flex flex-col-reverse justify-end px-4 py-5 md:px-6">
-                <dt className="mt-1 text-xs font-semibold text-slate-600 md:text-sm">{l}</dt>
-                <dd className="text-3xl font-black tabular-nums text-slate-900 md:text-4xl">{v}</dd>
-              </div>
-            ))}
-          </dl>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 md:px-6">
-            <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
-              {[['diem', 'Bảng điểm'], ['cau', 'Câu hỏi']].map(([k, l]) => (
-                <button key={k} type="button" aria-pressed={xem === k} onClick={() => setXem(k)} className={`rounded-lg px-4 py-2 text-sm font-bold ${xem === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>{l}</button>
+  const cauHoi = (
+            <ol className="mt-4 divide-y divide-slate-100 border-t border-slate-200">
+              {de.questions.map((q, i) => (
+                <li key={i} className="px-4 py-5 text-sm md:px-6">
+                  <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1">
+                    <p className="min-w-0 flex-1 basis-64 text-base font-bold text-slate-900">Câu {i + 1}. {q.q}</p>
+                    {nop.length > 0 && <p className="shrink-0 pt-0.5 font-semibold text-slate-600">{tyLe[i]}/{nop.length} người đúng</p>}
+                  </div>
+                  <ul className="mt-3 grid gap-2 md:grid-cols-2">{q.o.map((o, k) => <li key={k} className={`flex gap-2 rounded-xl border px-3 py-2 ${k === q.a ? 'border-emerald-300 bg-emerald-50 font-bold text-emerald-900' : 'border-slate-200 text-slate-700'}`}><span className="font-bold">{'ABCDEFGH'[k]}.</span><span className="min-w-0 flex-1 break-words">{o}</span>{k === q.a && <Check className="mt-0.5 h-4 w-4 shrink-0" aria-label="Đáp án đúng" />}</li>)}</ul>
+                </li>
               ))}
-            </div>
-            {xem === 'diem' && hang.length > 0 && <button type="button" onClick={xuat} className={PHU}><Download className="h-4 w-4" />Xuất Excel</button>}
-          </div>
-
-          {xem === 'diem' ? (!hang.length ? (
-            <div className="flex min-h-[20rem] flex-col items-center justify-center px-6 py-12 text-center">
-              <Users className="h-10 w-10 text-slate-400" aria-hidden="true" />
-              <p className="mt-4 text-lg font-bold text-slate-900">{de.is_open ? 'Đang chờ người vào thi' : 'Đề chưa mở'}</p>
-              <p className="mt-1 max-w-sm text-sm text-slate-600">{de.is_open ? 'Chiếu mã QR cho cả lớp quét. Tên và điểm tự hiện ở đây, không cần tải lại trang.' : 'Bấm “Mở thi và chiếu QR” khi cả lớp đã sẵn sàng.'}</p>
-            </div>
-          ) : (
-            <>
-              {nop.length > 0 && (
-                <div className="px-4 pt-6 md:px-6">
-                  <h2 className="text-sm font-bold text-slate-900">Phân bố điểm</h2>
-                  <ul className="mt-3 grid gap-x-8 gap-y-2 sm:grid-cols-2">
-                    {MUC_DIEM.map(([l, a, b, mau]) => {
-                      const n = nop.filter((x) => +x.score >= a && +x.score < b).length;
-                      return (
-                        <li key={l} className="flex items-center gap-3 text-sm text-slate-700">
-                          <span className="w-20 shrink-0">{l}</span>
-                          <span className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100"><span className={`block h-full rounded-full ${mau}`} style={{ width: `${(n / nop.length) * 100}%` }} /></span>
-                          <span className="w-14 shrink-0 text-right font-bold tabular-nums text-slate-900">{n} bài</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
+            </ol>
+  );
+  const baiCu = hang.length > 0 && (
+    <div>
+      <button type="button" onClick={xuat} className={`${PHU} mx-4 md:mx-6`}><Download className="h-4 w-4" />Xuất Excel</button>
               <div className="mt-5 overflow-x-auto">
                 <table className="w-full text-left text-sm tabular-nums">
                   <thead><tr className="border-y border-slate-200 bg-slate-50 text-slate-600">{['Hạng', 'Họ tên', 'Điểm', 'Đúng', 'Thời gian', ''].map((h, i) => <th key={i} scope="col" className="whitespace-nowrap px-3 py-2.5 font-bold first:pl-4 md:first:pl-6">{h}</th>)}</tr></thead>
@@ -395,47 +310,22 @@ function ChiTiet({ code, moNgay, onVe }) {
                   </tbody>
                 </table>
               </div>
-            </>
-          )) : (
-            <ol className="mt-4 divide-y divide-slate-100 border-t border-slate-200">
-              {de.questions.map((q, i) => (
-                <li key={i} className="px-4 py-5 text-sm md:px-6">
-                  <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1">
-                    <p className="min-w-0 flex-1 basis-64 text-base font-bold text-slate-900">Câu {i + 1}. {q.q}</p>
-                    {nop.length > 0 && <p className="shrink-0 pt-0.5 font-semibold text-slate-600">{tyLe[i]}/{nop.length} người đúng</p>}
-                  </div>
-                  <ul className="mt-3 grid gap-2 md:grid-cols-2">{q.o.map((o, k) => <li key={k} className={`flex gap-2 rounded-xl border px-3 py-2 ${k === q.a ? 'border-emerald-300 bg-emerald-50 font-bold text-emerald-900' : 'border-slate-200 text-slate-700'}`}><span className="font-bold">{'ABCDEFGH'[k]}.</span><span className="min-w-0 flex-1 break-words">{o}</span>{k === q.a && <Check className="mt-0.5 h-4 w-4 shrink-0" aria-label="Đáp án đúng" />}</li>)}</ul>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
-      </div>
-
-      {to && (
-        <div role="dialog" aria-modal="true" aria-label="Mã QR vào thi" className="fixed inset-0 z-[100] !mt-0 overflow-y-auto bg-zinc-950 text-white">
-          <button type="button" autoFocus onClick={() => setTo(false)} aria-label="Đóng" className="absolute right-5 top-5 rounded-xl p-3 text-zinc-300 hover:bg-zinc-800 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"><X className="h-7 w-7" /></button>
-          <div className="mx-auto flex min-h-full max-w-7xl flex-col items-center justify-center gap-8 px-6 py-16 lg:flex-row lg:gap-16">
-            <img src={qr || undefined} alt={`Mã QR mở đề ${code}`} className="w-[min(82vw,60vh)] shrink-0 rounded-3xl bg-white p-3 lg:w-[min(46vw,78vh)]" />
-            <div className="min-w-0 text-center lg:text-left">
-              <h2 className="break-words text-3xl font-black xl:text-5xl xl:leading-tight">{tenDe(de.title)}</h2>
-              <p className="mt-4 text-xl text-zinc-300">{tong} câu, {de.minutes} phút. Quét mã, điền họ tên rồi làm bài.</p>
-              <p className="mt-8 text-base text-zinc-400">Không quét được thì mở link</p>
-              <p className="mt-1 break-all text-xl font-bold xl:text-2xl">{link.replace(/^https?:\/\//, '')}</p>
-              <dl className="mt-10 flex justify-center gap-12 lg:justify-start" aria-live="polite">
-                {[['Đã vào thi', de.subs.length], ['Đã nộp', nop.length]].map(([l, v]) => <div key={l} className="flex flex-col-reverse"><dt className="text-lg text-zinc-300">{l}</dt><dd className="text-6xl font-black tabular-nums">{v}</dd></div>)}
-              </dl>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
-}
-
-function TrangThai({ mo, soBai }) {
-  const [chu, mau, cham] = mo ? ['Đang mở', 'bg-emerald-100 text-emerald-900', 'bg-emerald-600'] : soBai ? ['Đã đóng', 'bg-slate-200 text-slate-800', 'bg-slate-500'] : ['Chưa mở', 'bg-amber-100 text-amber-900', 'bg-amber-500'];
-  return <span className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3 py-1 text-sm font-bold ${mau}`}><span aria-hidden="true" className={`h-2 w-2 rounded-full ${cham}`} />{chu}</span>;
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      <div>
+        <button type="button" onClick={onVe} className={VE}><ArrowLeft className="h-4 w-4" />Danh sách đề</button>
+        <h1 className="mt-3 break-words text-2xl font-black text-slate-900 md:text-3xl">{tenDe(de.title)}</h1>
+        <p className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold text-slate-600">
+          <span className="inline-flex items-center gap-1.5"><ListChecks className="h-4 w-4" aria-hidden="true" />{tong} câu</span>
+          <span className="inline-flex items-center gap-1.5"><Clock className="h-4 w-4" aria-hidden="true" />Mỗi câu 20 giây</span>
+        </p>
+      </div>
+      <Loi>{loi}</Loi>
+      <DieuKhien code={code} ql={ql} cauHoi={cauHoi} baiCu={baiCu} />
+    </div>
+  );
 }
 
 export default function ExamView() {
@@ -449,13 +339,13 @@ export default function ExamView() {
 
   let than;
   if (man.loai === 'tao') than = <TaoDe kieu={man.kieu} onHuy={() => setMan({ loai: 'ds' })} onXong={(code) => setMan({ loai: 'de', code })} />;
-  else if (man.loai === 'de') than = <ChiTiet code={man.code} moNgay={man.moNgay} onVe={() => setMan({ loai: 'ds' })} />;
+  else if (man.loai === 'de') than = <ChiTiet code={man.code} onVe={() => setMan({ loai: 'ds' })} />;
   else {
     than = (
       <div className="mx-auto max-w-7xl space-y-6">
         <h1 className="text-2xl font-black text-slate-900 md:text-3xl">Đề thi</h1>
         <div className="grid gap-4 md:grid-cols-2">
-          {[['noidung', FileText, 'Từ nội dung Word', 'Đưa bài học vào, chọn số câu, số đáp án và số phút.'], ['cauhoi', ListChecks, 'Từ file câu hỏi - đáp án', 'Đã có đề sẵn, chỉ cần chọn số phút.']].map(([k, Icon, t, m]) => (
+          {[['noidung', FileText, 'Từ nội dung Word', 'Đưa bài học vào, chọn số câu và số đáp án.'], ['cauhoi', ListChecks, 'Từ file câu hỏi - đáp án', 'Đã có đề sẵn, đưa file vào là xong.']].map(([k, Icon, t, m]) => (
             <button key={k} type="button" onClick={() => setMan({ loai: 'tao', kieu: k })} className={`${KHUNG} flex items-center gap-4 text-left hover:border-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600`}>
               <span className="rounded-xl bg-indigo-50 p-3 text-indigo-700"><Icon className="h-6 w-6" aria-hidden="true" /></span>
               <span className="flex-1"><span className="block font-bold text-slate-900">{t}</span><span className="mt-0.5 block text-sm text-slate-600">{m}</span></span>
@@ -463,6 +353,7 @@ export default function ExamView() {
             </button>
           ))}
         </div>
+        <p className="text-sm text-slate-600">Bấm vào một đề, rồi bấm <b>Xuất mã QR</b> để bật cửa sổ trình chiếu cho các đội quét vào phòng chờ.</p>
         <Loi>{loi}</Loi>
         {!loi && (ds === null ? <p className="text-sm text-slate-600">Đang tải danh sách đề...</p> : !ds.length ? (
           <div className="py-12 text-center text-sm text-slate-600"><FileQuestion className="mx-auto mb-3 h-8 w-8 text-slate-400" aria-hidden="true" />Chưa có đề nào. Chọn một trong hai cách ở trên để tạo đề đầu tiên.</div>
@@ -471,10 +362,9 @@ export default function ExamView() {
             {ds.map((d) => (
               <li key={d.code} className="flex flex-wrap items-center gap-x-3 gap-y-3 px-4 py-4 hover:bg-slate-50 md:flex-nowrap md:px-6">
                 <button type="button" onClick={() => setMan({ loai: 'de', code: d.code })} className="min-w-0 flex-1 basis-full rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600 md:basis-0">
-                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="min-w-0 break-words text-base font-bold text-slate-900">{tenDe(d.title)}</span><TrangThai mo={d.is_open} soBai={d.done} /></span>
-                  <span className="mt-1 block text-sm text-slate-600">{d.count} câu, {d.minutes} phút, {d.done} bài nộp, tạo lúc {gio(d.created_at)}</span>
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="min-w-0 break-words text-base font-bold text-slate-900">{tenDe(d.title)}</span></span>
+                  <span className="mt-1 block text-sm text-slate-600">{d.count} câu, tạo lúc {gio(d.created_at)}</span>
                 </button>
-                <button type="button" onClick={() => setMan({ loai: 'de', code: d.code, moNgay: true })} className={`${d.is_open ? PHU : CHINH} shrink-0`}><Maximize2 className="h-4 w-4" aria-hidden="true" />{d.is_open ? 'Hiện QR' : 'Mở thi'}</button>
                 <button type="button" aria-label={`Xóa đề ${tenDe(d.title)}`} onClick={() => hoi(`Xóa đề "${tenDe(d.title)}" cùng ${d.done} bài đã nộp? Không khôi phục được.`, () => ql('exam_delete', { p_code: d.code }).then(tai, (e) => setLoi(e.message)), 'Xóa đề thi')} className="rounded-lg p-2.5 text-slate-500 hover:bg-red-50 hover:text-red-700"><Trash2 className="h-4 w-4" /></button>
               </li>
             ))}
