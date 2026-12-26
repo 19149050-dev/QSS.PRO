@@ -58,11 +58,35 @@ export function usePhong(lay) {
   return { phong, loi, nhan, chuanBi: cho > 0 ? Math.ceil(cho / 1000) : 0, giay: Math.ceil(con / 1000), tyLe: phong ? Math.min(1, con / (phong.seconds * 1000)) : 0 };
 }
 
-// Mở (hoặc đưa lên trước) cửa sổ trình chiếu. Trả về null nếu trình duyệt chặn cửa sổ mới.
-export function moManChieu(code) {
-  const w = window.open(`/thi/${code}/chieu`, `chieu-${code}`, `popup=yes,width=${window.screen.availWidth},height=${window.screen.availHeight},left=${window.screen.availLeft || 0},top=0`);
+// Trang quản lý và cửa sổ trình chiếu trên cùng máy nói chuyện qua kênh này.
+export const kenhChieu = (code) => new BroadcastChannel(`thi-${code}`);
+
+// Mở cửa sổ trình chiếu, đang mở rồi thì đưa lên trước. Trả về null nếu trình duyệt chặn cửa sổ mới.
+export function moManChieu(code, qr) {
+  const m = window.screen;
+  const w = window.open('', `chieu-${code}`, `popup=yes,width=${m.availWidth},height=${m.availHeight},left=${m.availLeft || 0},top=${m.availTop || 0}`);
+  if (w && w.location.href === 'about:blank') w.location.href = `${window.location.origin}/thi/${code}/chieu${qr ? '?qr=1' : ''}`;
   w?.focus();
   return w;
+}
+
+// Trang quản lý theo dõi màn chiếu: mo là cửa sổ đang mở, qr là đang phủ mã QR giữa cuộc thi.
+export function useManChieu(code) {
+  const [man, setMan] = useState({ mo: false, qr: false });
+  const kenh = useRef(null);
+  useEffect(() => {
+    const c = kenhChieu(code); kenh.current = c;
+    let luc = 0;
+    c.onmessage = ({ data }) => {
+      if (data.loai === 'co') { luc = Date.now(); setMan({ mo: true, qr: data.qr }); }
+      if (data.loai === 'dong') setMan({ mo: false, qr: false });
+    };
+    const hoi = () => { c.postMessage({ loai: 'hoi' }); if (Date.now() - luc > 5000) setMan((m) => (m.mo ? { mo: false, qr: false } : m)); };
+    hoi();
+    const t = setInterval(hoi, 1500);
+    return () => { clearInterval(t); c.close(); };
+  }, [code]);
+  return { ...man, hienQr: (qr) => kenh.current?.postMessage({ loai: 'qr', qr }) };
 }
 
 export async function xuatXepHang(p) {

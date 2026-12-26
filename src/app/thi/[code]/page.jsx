@@ -8,16 +8,17 @@ import { diem, HINH, MAU, usePhong } from '@/lib/examLive';
 
 const NEN = 'min-h-screen bg-violet-900 text-white';
 const chu = (m) => (m === 'CHUA_CAI' ? 'Hệ thống thi chưa sẵn sàng, hãy báo người ra đề.' : /fetch|network/i.test(m) ? 'Mất kết nối mạng, đang tự thử lại.' : m);
-const kho = {
-  doc: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
-  ghi: (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* ẩn danh: vẫn thi được, chỉ không giữ khi tải lại */ } },
-};
+// Đặt tên xong link có thêm số đội: /thi/MADE-1, /thi/MADE-2... Link gốc /thi/MADE luôn hỏi tên;
+// link có số chỉ mở lại đúng đội trên máy đã đặt tên đó, máy khác mở thì vẫn phải đặt tên.
+// Đội vừa dùng trên máy được nhớ riêng (localStorage) để lỡ tắt trang còn bấm vào lại được.
+const doc = (k, noi) => { try { return window[noi].getItem(k); } catch { return null; } };
+const ghi = (k, v, noi) => { try { if (v) window[noi].setItem(k, v); else window[noi].removeItem(k); } catch { /* ẩn danh: vẫn thi được, chỉ không giữ khi tải lại */ } };
 
 function Giua({ children }) {
   return <main className={`${NEN} flex flex-col items-center justify-center p-5 text-center`}><div className="w-full max-w-md" role="status">{children}</div></main>;
 }
 
-function VaoPhong({ code, onVao }) {
+function VaoPhong({ code, idCu, onVao }) {
   const [de, setDe] = useState(null);
   const [ten, setTen] = useState('');
   const [loi, setLoi] = useState('');
@@ -29,11 +30,13 @@ function VaoPhong({ code, onVao }) {
     const t = setInterval(hoi, 3000);
     return () => { song = false; clearInterval(t); };
   }, [code]);
+  const [doiCu, setDoiCu] = useState('');
+  useEffect(() => { if (idCu) goi('exam_live_state', { p_id: idCu }).then((d) => setDoiCu(d && d.phase !== 'xong' ? d.name : ''), () => {}); }, [idCu]);
   const vao = async (e) => {
     e.preventDefault();
     if (ten.trim().length < 2) { setLoi('Hãy nhập tên đội, ít nhất 2 ký tự.'); return; }
     setBan(true); setLoi('');
-    try { onVao((await goi('exam_live_join', { p_code: code, p_name: ten })).id); } catch (x) { setLoi(chu(x.message)); setBan(false); }
+    try { await onVao((await goi('exam_live_join', { p_code: code, p_name: ten })).id); } catch (x) { setLoi(chu(x.message)); setBan(false); }
   };
   if (de === false) return <Giua><p className="text-xl font-bold">Không tìm thấy đề thi này. Hãy quét lại mã QR.</p></Giua>;
   const moCua = de && !['dong', 'xong'].includes(de.phase);
@@ -49,6 +52,7 @@ function VaoPhong({ code, onVao }) {
           <button type="submit" disabled={ban} className="w-full rounded-lg bg-zinc-900 px-5 py-4 text-xl font-black text-white hover:bg-zinc-700 disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700">{ban ? 'Đang vào...' : 'Vào phòng chờ'}</button>
         </form>
       )}
+      {moCua && doiCu && <button type="button" onClick={() => onVao(idCu)} className="mt-4 rounded-lg px-4 py-3 font-semibold text-violet-200 underline underline-offset-4 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">Lỡ tắt trang? Vào lại đội {doiCu}</button>}
       {de && !moCua && <p className="mt-8 text-lg font-semibold">{de.phase === 'xong' ? 'Cuộc thi này đã kết thúc.' : 'Phòng thi chưa mở. Cứ giữ trang này, khi mở sẽ tự hiện ô nhập tên đội.'}</p>}
       {loi && <p role="alert" className="mt-5 rounded-lg bg-red-700 px-4 py-3 font-semibold">{loi}</p>}
     </Giua>
@@ -160,13 +164,29 @@ function DangThi({ id, onMat }) {
 }
 
 export default function TrangThiTrucTiep({ params }) {
-  const code = decodeURIComponent(params.code).toUpperCase(), KHOA = `sw-live-${code}`;
+  const [, code, soLink] = decodeURIComponent(params.code).toUpperCase().match(/^(.*?)(?:-(\d+))?$/), KHOA = `sw-live-${code}`;
   const [id, setId] = useState(undefined);
   const [biXoa, setBiXoa] = useState(false); // admin đã reset bài hoặc mời đội ra: phải quét mã lại
-  useEffect(() => { setId(kho.doc(KHOA)); }, [KHOA]);
-  const vao = (v) => { kho.ghi(KHOA, v); setId(v); };
-  const mat = useCallback((dangTrongPhong) => { kho.ghi(KHOA, null); setBiXoa(dangTrongPhong); setId(null); }, [KHOA]);
+  const so = useRef(soLink);
+  const doiLink = useCallback((n) => { so.current = n; window.history.replaceState(null, '', `/thi/${code}${n ? `-${n}` : ''}`); }, [code]);
+  useEffect(() => {
+    const cu = soLink && (doc(KHOA, 'sessionStorage') || doc(`${KHOA}-${soLink}`, 'localStorage'));
+    if (soLink && !cu) doiLink(null);
+    setId(cu || null);
+  }, [KHOA, soLink, doiLink]);
+  const vao = async (v) => {
+    // Số đội là thứ tự vào phòng; chưa hỏi được thì vẫn cho vào, dùng số 1.
+    const n = doc(`${KHOA}-so-${v}`, 'localStorage') || String((await goi('exam_live_state', { p_id: v }).catch(() => null))?.players || 1);
+    ghi(KHOA, v, 'sessionStorage'); ghi(KHOA, v, 'localStorage'); ghi(`${KHOA}-${n}`, v, 'localStorage'); ghi(`${KHOA}-so-${v}`, n, 'localStorage');
+    doiLink(n); setId(v);
+  };
+  const mat = useCallback((dangTrongPhong) => {
+    const v = doc(KHOA, 'sessionStorage') || doc(`${KHOA}-${so.current}`, 'localStorage');
+    ghi(KHOA, null, 'sessionStorage'); ghi(`${KHOA}-so-${v}`, null, 'localStorage');
+    if (doc(`${KHOA}-${so.current}`, 'localStorage') === v) ghi(`${KHOA}-${so.current}`, null, 'localStorage');
+    doiLink(null); setBiXoa(dangTrongPhong); setId(null);
+  }, [KHOA, doiLink]);
   if (biXoa) return <Giua><p className="text-3xl font-black">Đội của bạn không còn trong phòng</p><p className="mt-4 text-lg font-semibold text-violet-200">Admin đã reset bài hoặc mời đội ra. Quét lại mã QR trên màn chiếu và đặt tên để vào lại.</p></Giua>;
   if (id === undefined) return <Giua><p className="text-violet-200">Đang mở phòng thi...</p></Giua>;
-  return id ? <DangThi key={id} id={id} onMat={mat} /> : <VaoPhong code={code} onVao={vao} />;
+  return id ? <DangThi key={id} id={id} onMat={mat} /> : <VaoPhong code={code} idCu={doc(KHOA, 'localStorage')} onVao={vao} />;
 }

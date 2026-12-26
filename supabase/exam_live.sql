@@ -80,16 +80,27 @@ language sql security definer set search_path = public as $$
   where p.id = p_id;
 $$;
 
+-- "Nhóm 11", "nhóm11" và " NHÓM  11 " là cùng một tên; normalize để gõ dấu kiểu nào cũng nhận ra.
+create or replace function public.exam_live_ten(p text) returns text
+language sql immutable set search_path = public as $$
+  select regexp_replace(lower(normalize(p, NFC)), '\s+', '', 'g');
+$$;
+
 create or replace function public.exam_live_join(p_code text, p_name text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare v uuid; ten text := left(regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g'), 40);
 begin
   if length(ten) < 2 then raise exception 'Hãy nhập tên đội'; end if;
-  if not exists (select 1 from exam_live where exam_code = upper(p_code) and not finished) then raise exception 'Phòng thi chưa mở hoặc đã kết thúc'; end if;
+  -- Khóa phòng để hai đội vào cùng lúc không lấy được cùng một tên.
+  perform 1 from exam_live where exam_code = upper(p_code) and not finished for update;
+  if not found then raise exception 'Phòng thi chưa mở hoặc đã kết thúc'; end if;
+  if exists (select 1 from exam_live_players where exam_code = upper(p_code) and exam_live_ten(name) = exam_live_ten(ten)) then
+    raise exception 'Tên này đã có đội dùng, hãy đặt tên khác';
+  end if;
   begin
     insert into exam_live_players(exam_code, name) values (upper(p_code), ten) returning id into v;
   exception when unique_violation then
-    raise exception 'Tên này đã có người dùng, hãy chọn tên khác';
+    raise exception 'Tên này đã có đội dùng, hãy đặt tên khác';
   end;
   return jsonb_build_object('id', v);
 end $$;
@@ -125,6 +136,8 @@ begin
   return (select jsonb_build_object(
       'now', now(), 'title', e.title, 'phase', exam_live_phase(l), 'cur', l.cur, 'count', jsonb_array_length(e.questions),
       'seconds', l.seconds, 'q_start', l.q_start, 'q_end', l.q_end, 'question', e.questions->l.cur,
+      'answered', coalesce((select jsonb_agg(a.player_id) from exam_live_answers a join exam_live_players p on p.id = a.player_id
+                            where p.exam_code = l.exam_code and a.cur = l.cur), '[]'::jsonb),
       'picks', coalesce((select jsonb_agg(a.choice) from exam_live_answers a join exam_live_players p on p.id = a.player_id
                          where p.exam_code = l.exam_code and a.cur = l.cur), '[]'::jsonb),
       'board', coalesce((select jsonb_agg(to_jsonb(b) order by b.hang, b.ms, b.joined_at) from exam_live_board(l.exam_code) b), '[]'::jsonb))
@@ -163,7 +176,7 @@ begin
   return exam_live_admin(p_user, p_pass, p_code);
 end $$;
 
-revoke all on function public.exam_live_phase(public.exam_live), public.exam_live_board(text) from public, anon, authenticated;
+revoke all on function public.exam_live_phase(public.exam_live), public.exam_live_board(text), public.exam_live_ten(text) from public, anon, authenticated;
 grant execute on function
   public.exam_live_info(text), public.exam_live_state(uuid), public.exam_live_join(text, text), public.exam_live_answer(uuid, int, int),
   public.exam_live_admin(text, text, text), public.exam_live_act(text, text, text, text, int), public.exam_live_kick(text, text, text, uuid)

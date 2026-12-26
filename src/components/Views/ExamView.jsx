@@ -239,7 +239,7 @@ function TaoDe({ kieu, onXong, onHuy }) {
               <button type="button" onClick={() => setCau(cau.map((c) => { const t = tron(c.o.map((o, i) => [o, i === c.a])); return { ...c, o: t.map((x) => x[0]), a: t.findIndex((x) => x[1]) }; }))} className={PHU}>Trộn vị trí đáp án</button>
             </div>
             <p className="mt-3 text-sm font-semibold text-slate-800">Mỗi câu 20 giây, bạn là người bấm qua câu mới.</p>
-            <p className="mt-1 text-sm text-slate-600">Đề được lưu sẵn, chưa ai vào thi được. Tới giờ, mở đề rồi bấm “Xuất mã QR” để bật cửa sổ trình chiếu.</p>
+            <p className="mt-1 text-sm text-slate-600">Đề được lưu sẵn, chưa ai vào thi được. Tới giờ, mở đề rồi mở màn chiếu và mã QR cho các đội vào phòng chờ.</p>
           </section>
           <SuaCau cau={cau} setCau={setCau} />
         </>
@@ -313,7 +313,7 @@ function ChiTiet({ code, onVe }) {
     </div>
   );
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
+    <div className="space-y-6">
       <div>
         <button type="button" onClick={onVe} className={VE}><ArrowLeft className="h-4 w-4" />Danh sách đề</button>
         <h1 className="mt-3 break-words text-2xl font-black text-slate-900 md:text-3xl">{tenDe(de.title)}</h1>
@@ -342,7 +342,7 @@ export default function ExamView() {
   else if (man.loai === 'de') than = <ChiTiet code={man.code} onVe={() => setMan({ loai: 'ds' })} />;
   else {
     than = (
-      <div className="mx-auto max-w-7xl space-y-6">
+      <div className="space-y-6">
         <h1 className="text-2xl font-black text-slate-900 md:text-3xl">Đề thi</h1>
         <div className="grid gap-4 md:grid-cols-2">
           {[['noidung', FileText, 'Từ nội dung Word', 'Đưa bài học vào, chọn số câu và số đáp án.'], ['cauhoi', ListChecks, 'Từ file câu hỏi - đáp án', 'Đã có đề sẵn, đưa file vào là xong.']].map(([k, Icon, t, m]) => (
@@ -353,7 +353,7 @@ export default function ExamView() {
             </button>
           ))}
         </div>
-        <p className="text-sm text-slate-600">Bấm vào một đề, rồi bấm <b>Xuất mã QR</b> để bật cửa sổ trình chiếu cho các đội quét vào phòng chờ.</p>
+        <p className="text-sm text-slate-600">Bấm vào một đề, rồi <b>mở màn chiếu</b> và <b>mở QR</b> cho các đội vào phòng chờ.</p>
         <Loi>{loi}</Loi>
         {!loi && (ds === null ? <p className="text-sm text-slate-600">Đang tải danh sách đề...</p> : !ds.length ? (
           <div className="py-12 text-center text-sm text-slate-600"><FileQuestion className="mx-auto mb-3 h-8 w-8 text-slate-400" aria-hidden="true" />Chưa có đề nào. Chọn một trong hai cách ở trên để tạo đề đầu tiên.</div>
